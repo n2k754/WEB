@@ -15,10 +15,16 @@ const HOSTS = {
   pairs: { name: 'DexScreener', minGapMs: 220, maxPauseS: 8, next: 0, failUntil: 0, fails: 0 },
   gecko: { name: 'GeckoTerminal', minGapMs: 4000, maxPauseS: 300, next: 0, failUntil: 0, fails: 0 },
 };
+// DexScreener limite chaque endpoint séparément (60 req/min) : profils, boosts et top boosts ont chacun leur seau
+// et partent en parallèle (≈1 s de latence au lieu de ≈3 s quand ils attendaient en file).
 const bucketOf = url => {
   const u = new URL(url);
   if (u.host.includes('geckoterminal')) return 'gecko';
-  if (u.host.includes('dexscreener')) return u.pathname.startsWith('/tokens/') ? 'pairs' : 'dex';
+  if (u.host.includes('dexscreener')) {
+    if (u.pathname.startsWith('/tokens/')) return 'pairs';
+    if (u.pathname.startsWith('/token-')) { const b = 'dex:' + u.pathname; HOSTS[b] ||= { ...HOSTS.dex, next: 0, failUntil: 0, fails: 0 }; return b; }
+    return 'dex';
+  }
   return null;
 };
 const cache = new Map();    // url -> { t, v }

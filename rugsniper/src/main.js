@@ -103,13 +103,6 @@ function render() {
   const live = settings.mode === 'live';
   $('#modeBadge').textContent = live ? (settings.signer === 'phantom' ? 'RÉEL · PHANTOM' : 'RÉEL') : 'SIMULATION';
   $('#modeBadge').classList.toggle('live', live);
-  $('#balLabel').textContent = live ? (settings.signer === 'phantom' ? 'Phantom' : 'wallet bot') : 'simulé';
-  const bal = live ? engine.balance : engine.state.paper.sol;
-  $('#balance').textContent = sol(bal, 3);
-  const pnl = engine.state.dayPnl || 0;
-  $('#dayPnl').textContent = signed(pnl, 3);
-  $('#dayPnl').className = 'big ' + (pnl >= 0 ? 'pos' : 'neg');
-
   const btn = $('#toggleBot');
   btn.textContent = engine.running ? '■ Arrêter le bot' : '▶ Démarrer le bot';
   btn.className = 'btn wide ' + (engine.running ? 'stop' : 'primary');
@@ -120,21 +113,52 @@ function render() {
     : engine.monitoring ? 'Arrêté (pas de nouveaux achats) · positions toujours surveillées' : 'Arrêté';
   $('#status').textContent += ` · v${__APP_VERSION__}`;
 
+  renderStrip($('#strip'), logs, logFilter);
+  renderRadar();
+  renderJournal();
+  renderLive();
+}
+
+// ------------------------------------------------------------------ temps réel (rafraîchi chaque seconde)
+const prevNum = new Map();
+function flash(el, val) {
+  const prev = prevNum.get(el.id);
+  prevNum.set(el.id, val);
+  if (prev == null || Math.abs(val - prev) < 1e-9) return;
+  el.classList.remove('fup', 'fdn');
+  void el.offsetWidth; // relance l'animation
+  el.classList.add(val > prev ? 'fup' : 'fdn');
+}
+const ago = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`; };
+
+function renderLive() {
+  if (!engine) return;
+  const live = settings.mode === 'live';
+  $('#balLabel').textContent = live ? (settings.signer === 'phantom' ? 'Phantom · total' : 'wallet bot · total') : 'simulé · total';
+  const cash = live ? engine.balance : engine.state.paper.sol;
   const open = engine.positions;
+  const invested = open.reduce((a, p) => a + (p.valueSol ?? p.solIn), 0);
+  const total = cash == null ? null : cash + invested; // valeur totale : solde libre + positions au prix du moment
+  $('#balance').textContent = total == null ? '—' : sol(total, 4);
+  if (total != null) flash($('#balance'), total);
+  $('#balSub').textContent = cash == null ? '' : `LIBRE ${cash.toFixed(3)} · EN POSITIONS ${invested.toFixed(3)}`;
+  const latent = engine.unrealizedSol;
+  const pnl = engine.dayPnlLive; // réalisé + latent
+  $('#dayPnl').textContent = signed(pnl, 4);
+  $('#dayPnl').className = 'big ' + (pnl >= 0 ? 'pos' : 'neg');
+  flash($('#dayPnl'), pnl);
+  $('#pnlSub').textContent = `RÉALISÉ ${signed(engine.state.dayPnl || 0, 4)} · LATENT ${signed(latent, 4)}`;
+
   $('#posCount').textContent = open.length ? `(${open.length}/${settings.maxPositions})` : '';
   $('#panic').hidden = !open.length;
   $('#positions').innerHTML = open.length ? open.map(p => `
     <div class="item tap" data-pos="${esc(p.id)}">
       <div class="row between"><span class="t">${esc(p.sym)} <span class="muted small mono">${esc(p.dexId)} · ${esc(chainLabel(p.chain || 'solana'))}</span></span>
-        <span class="${(p.pnlPct || 0) >= 0 ? 'pos' : 'neg'}"><b>${signed(p.pnlPct || 0, 1)}%</b></span></div>
-      <div class="small muted">Mise ${sol(p.solIn, 3)} · Valeur ${sol(p.valueSol, 4)} · depuis ${Math.round((Date.now() - p.openedAt) / 60000)} min${p.tp1Done ? ' · TP1 ✓' : ''}</div>
+        <span class="${(p.pnlPct || 0) >= 0 ? 'pos' : 'neg'}"><b>${signed(p.pnlPct || 0, 1)}%</b> <span class="small mono">${signed((p.valueSol ?? p.solIn) - p.solIn, 4)}</span></span></div>
+      <div class="small muted">Mise ${sol(p.solIn, 3)} · Valeur ${sol(p.valueSol ?? p.solIn, 4)} · depuis ${ago(Date.now() - p.openedAt)}${p.tp1Done ? ' · TP1 ✓' : ''}</div>
       <div class="small muted">${p.plan ? `Le bot vise +${p.plan.tp2Pct}% · stop −${p.plan.stopPct}% · ` : ''}Touche pour le graphique</div>
     </div>`).join('') : '<p class="muted small">Aucune position.</p>';
   document.querySelectorAll('[data-pos]').forEach(el => el.onclick = () => showPosition(el.dataset.pos));
-
-  renderStrip($('#strip'), logs, logFilter);
-  renderRadar();
-  renderJournal();
   updateCockpit(engine, settings);
 }
 
@@ -585,4 +609,4 @@ async function checkUpdate() {
   } catch { /* hors ligne */ }
 }
 if (location.search.includes('u=')) history.replaceState(null, '', location.pathname); // nettoie l'URL après mise à jour
-setInterval(() => engine && render(), 5000);
+setInterval(() => engine && renderLive(), 1000);

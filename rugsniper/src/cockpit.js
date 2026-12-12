@@ -223,7 +223,7 @@ export function updateCockpit(engine, settings) {
   const sd = Math.sqrt(rets.reduce((a, x) => a + (x - mean) ** 2, 0) / (rets.length || 1));
   const sharpe = sd > 0 ? mean / sd * Math.sqrt(rets.length) : 0;
 
-  $('ck-ticker').innerHTML = `<span><i class="dot ${engine.running ? 'on' : ''}"></i>RUGSNIPER ${engine.running ? 'LIVE' : 'IDLE'}</span><span>SOL ${solPrice ? '$' + solPrice.toFixed(2) : '—'}</span><span>${chains || '—'} CHAÎNES</span><span>POS ${engine.positions.length}/${settings.maxPositions}</span><span>SCAN ${ms != null ? ms + ' ms' : '—'}</span>`;
+  $('ck-ticker').innerHTML = `<span><i class="dot ${engine.running ? 'on' : ''}"></i>RUGSNIPER ${engine.running ? 'LIVE' : 'IDLE'}</span><span>SOL ${solPrice ? '$' + solPrice.toFixed(2) : '—'}</span><span>${chains || '—'} CHAÎNES</span><span>POS ${engine.positions.length}/${settings.maxPositions}</span><span>SCAN ${ms != null ? ms + ' ms' : '—'}</span><span>MAJ ${engine.lastTick ? hhmmss(engine.lastTick) : '—'}</span>`;
   $('ck-chip').textContent = live ? 'RÉEL' : 'SIMU';
   $('ck-mult').textContent = mult.toFixed(2) + 'X';
   $('ck-delta').textContent = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
@@ -231,7 +231,7 @@ export function updateCockpit(engine, settings) {
   $('ck-nodes').textContent = nodes;
   const bar = (label, v, color, txt) => `<div class="bar"><span class="mono tiny">${label}</span><div class="track"><i style="width:${clamp(v, 2, 100).toFixed(0)}%;background:${color}"></i></div><b class="mono tiny">${txt}</b></div>`;
   $('ck-bars').innerHTML =
-    bar('CONFIDENCE', confidence, CYAN, `${confidence.toFixed(0)}`) +
+    bar('CONFIDENCE', confidence, CYAN, top.length ? `${confidence.toFixed(0)}` : '—') +
     bar('WIN RATE', winRate * 100, GREEN, trades.length ? `${(winRate * 100).toFixed(0)}%` : '—') +
     bar('LATENCY', ms != null ? 100 - ms / 40 : 0, GOLD, ms != null ? `${ms} ms` : '—') +
     bar('SHARPE', clamp(sharpe * 25, 0, 100), PINK, trades.length ? sharpe.toFixed(2) : '—');

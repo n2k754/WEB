@@ -18,7 +18,7 @@ export const chainLabel = id => CHAINS.find(c => c.id === id)?.label || id;
 
 export const DEFAULTS = {
   // --- Mode ---
-  settingsVersion: 4,
+  settingsVersion: 5,
   autoStart: true,            // le bot démarre tout seul à l'ouverture de l'app
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
   signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
@@ -37,10 +37,12 @@ export const DEFAULTS = {
 
   // --- Cadence ---
   scanSec: 4,                 // scan des nouveaux tokens (sniping : plus c'est rapide, plus on entre tôt)
-  pollSec: 3,                 // suivi des positions ouvertes
+  pollSec: 2,                 // suivi des positions ouvertes (prix en quasi temps réel)
 
   // --- Taille / risque ---
-  tradeSol: 0.05,             // SOL engagés par trade
+  tradeSol: 0.05,             // mise de BASE : le bot l'ajuste à chaque token (conviction, risque, liquidité)
+  sizeAuto: true,             // le bot décide de la mise de chaque trade
+  maxTradePct: 25,            // un trade ne dépasse jamais X % du capital
   maxPositions: 8,            // positions ouvertes en même temps
   reserveSol: 0.03,           // jamais dépensé (frais réseau)
   dailyLossLimitSol: 0.3,     // coupe-circuit : stop si perte du jour >= ce montant
@@ -99,6 +101,7 @@ const MIGRATIONS = {
   2: { ageMaxMin: [45, 60], vol5mMin: [3000, 2000], buys5mMin: [20, 15], minScore: [60, 55] },
   3: { scanSec: [10, 6], ageMinMin: [1, 0], ageMaxMin: [60, 30] },
   4: { scanSec: [6, 4], maxPositions: [3, 8] },
+  5: { pollSec: [3, 2] },
 };
 
 export function loadSettings() {
@@ -130,11 +133,13 @@ export const FIELDS = [
     ['jupiterBase', 'API Jupiter de secours (v1)', 'text'],
     ['useGecko', 'Source « nouveaux pools » GeckoTerminal', 'bool'],
     ['scanSec', 'Scan toutes les (s, min 3)', 'num'],
-    ['pollSec', 'Suivi positions toutes les (s)', 'num'],
+    ['pollSec', 'Suivi positions toutes les (s, min 2)', 'num'],
   ]],
   ['Taille & risque', [
     ['paperStartSol', 'Capital simulation (SOL)', 'num'],
-    ['tradeSol', 'SOL par trade', 'num'],
+    ['sizeAuto', 'Le bot décide de la mise de chaque trade', 'bool'],
+    ['tradeSol', 'Mise de base par trade (SOL)', 'num'],
+    ['maxTradePct', 'Mise max par trade (% du capital)', 'num'],
     ['maxPositions', 'Positions simultanées max', 'num'],
     ['reserveSol', 'Réserve frais (SOL)', 'num'],
     ['dailyLossLimitSol', 'Perte max / jour (SOL)', 'num'],

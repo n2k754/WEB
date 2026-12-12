@@ -3,6 +3,7 @@ import { discoverTokens, fetchPairs, priceInSol, solUsd, configureChains, rememb
 import { evmSafetyCheck } from './evm.js';
 import { marketCheck, safetyCheck, exitDecision } from './risk.js';
 import { planTrade } from './plan.js';
+import { sizeTrade } from './size.js';
 import { Rpc, LiveTrader, PaperTrader } from './trader.js';
 import { rugcheckSummary } from './services.js';
 import { tokenInfo, configureJupiter } from './jupiter.js';
@@ -107,7 +108,7 @@ export class Engine {
   /** Surveillance des positions : tourne tant qu'il y a des positions, que le bot soit actif ou non. */
   ensureMonitor() {
     if (this.timers.monitor || !this.trader || !this.positions.length) return;
-    this.loop('monitor', () => this.monitor(), Math.max(2, Number(this.s.pollSec) || 3) * 1000, () => this.positions.length > 0);
+    this.loop('monitor', () => this.monitor(), Math.max(2, Number(this.s.pollSec) || 2) * 1000, () => this.positions.length > 0);
   }
 
   get monitoring() { return !!this.timers.monitor; }
@@ -124,7 +125,12 @@ export class Engine {
     this.timers[name] = setTimeout(tick, 0);
   }
 
-  /** Valeur totale (solde + positions ouvertes) pour la courbe d'equity. Un point toutes les 5 s au plus. */
+  /** PnL latent (positions ouvertes, au prix du moment). */
+  get unrealizedSol() { return this.positions.reduce((a, p) => a + ((p.valueSol ?? p.solIn) - p.solIn), 0); }
+  /** PnL du jour en temps réel : réalisé (trades fermés) + latent (positions ouvertes). */
+  get dayPnlLive() { return (this.state.dayPnl || 0) + this.unrealizedSol; }
+
+  /** Valeur totale (solde + positions ouvertes) pour la courbe d'equity. Un point toutes les 2 s au plus. */
   equityNow() {
     const cash = this.s.mode === 'live' ? this.balance : this.state.paper.sol;
     if (cash == null) return null;
@@ -136,9 +142,9 @@ export class Engine {
     if (v == null || !Number.isFinite(v)) return;
     const arr = (this.state.equity[this.s.mode] ||= []);
     const last = arr[arr.length - 1];
-    if (!force && last && Date.now() - last.t < 5000) return;
+    if (!force && last && Date.now() - last.t < 2000) return;
     arr.push({ t: Date.now(), v });
-    if (arr.length > 400) arr.splice(0, arr.length - 400);
+    if (arr.length > 900) arr.splice(0, 300, ...arr.slice(0, 300).filter((_, i) => i % 2 === 0)); // les plus anciens sont condensés
   }
 
   async refreshBalance() {
@@ -150,6 +156,7 @@ export class Engine {
   async scan() {
     const s = this.s;
     const t0 = Date.now();
+    this.recordEquity();
     const { tokens, errors } = await discoverTokens({ useGecko: s.useGecko });
     errors.forEach(e => this.log(`Source indisponible — ${e}`, 'warn', 'dex'));
     const now = Date.now();
@@ -238,19 +245,25 @@ export class Engine {
     this.balance = bal;
     // Vérification + réservation dans le même instant : plusieurs achats en parallèle ne dépassent ni les places ni le solde.
     if (this.positions.length + this.opening.size >= s.maxPositions) return;
-    if (bal - s.reserveSol - this.reservedSol < s.tradeSol) {
+    // Le bot décide de la mise : conviction, gain/risque, liquidité, capital disponible.
+    const avail = bal - s.reserveSol - this.reservedSol;
+    const sizing = s.sizeAuto !== false
+      ? sizeTrade({ plan, m, pair: buyPair, solUsd: solUsdPrice, avail, equity: (this.equityNow() ?? bal) , s })
+      : { sol: avail >= s.tradeSol ? s.tradeSol : 0, why: [] };
+    const size = sizing.sol;
+    if (!(size > 0)) {
       this.log(`Fonds insuffisants (${bal.toFixed(3)} SOL, ${this.reservedSol.toFixed(3)} engagés) — alimente le wallet depuis Phantom`, 'warn', 'phantom');
       if (this.watch.get(mint)) this.watch.get(mint).nextCheck = Date.now() + 30_000;
       return;
     }
     this.opening.add(mint);
-    this.reservedSol += s.tradeSol;
+    this.reservedSol += size;
     try {
-      this.log(`→ Snipe ${sym} (${pair.chainId || 'solana'}) score ${m.score}${plan ? ` · ${plan.why} · cible +${plan.tp2Pct}% / stop −${plan.stopPct}%` : ''} · anti-rug ${sc.sources.join('+') || '—'} (${[...m.reasons, ...sc.reasons].join(' · ')})`, 'ok');
-      await this.openPosition(buyPair, buyPrice, sc.decimals, s.tradeSol, plan);
+      this.log(`→ Snipe ${sym} (${pair.chainId || 'solana'}) ${size} SOL [${sizing.why.join(' · ')}] score ${m.score}${plan ? ` · ${plan.why} · cible +${plan.tp2Pct}% / stop −${plan.stopPct}%` : ''} · anti-rug ${sc.sources.join('+') || '—'} (${[...m.reasons, ...sc.reasons].join(' · ')})`, 'ok');
+      await this.openPosition(buyPair, buyPrice, sc.decimals, size, plan);
     } finally {
       this.opening.delete(mint);
-      this.reservedSol = Math.max(0, this.reservedSol - s.tradeSol);
+      this.reservedSol = Math.max(0, this.reservedSol - size);
     }
   }
 
@@ -315,7 +328,7 @@ export class Engine {
   async monitor() {
     const open = this.positions;
     if (!open.length) return;
-    const pairs = await fetchPairs(open.map(p => p.mint));
+    const pairs = await fetchPairs(open.map(p => p.mint), { ttlMs: 1000 });
     const sol = await solUsd();
     this.dexTicks = (this.dexTicks || 0) + 1;
     const exits = [];
@@ -333,6 +346,7 @@ export class Engine {
       if (d) exits.push(this.exit(pos, d, price)); // toutes les ventes partent en même temps
     }
     await Promise.allSettled(exits);
+    this.lastTick = Date.now();
     this.recordEquity();
     this.save();
   }

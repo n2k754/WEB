@@ -242,3 +242,8 @@ main { overflow-x: clip; }
 .fl .who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plabel > span:first-child { min-width: 0; }
 .pchip { white-space: nowrap; flex: none; }
+
+.big.fup { animation: fup .9s ease-out; } .big.fdn { animation: fdn .9s ease-out; }
+@keyframes fup { 0% { text-shadow: 0 0 22px #34d399; color: #6ee7b7; } 100% { text-shadow: none; } }
+@keyframes fdn { 0% { text-shadow: 0 0 22px #ff4d6d; color: #ff8fa3; } 100% { text-shadow: none; } }
+#balSub, #pnlSub { margin-top: 2px; }
