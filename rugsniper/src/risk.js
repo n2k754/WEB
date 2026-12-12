@@ -1,0 +1,125 @@
+// Analyse d'un token : filtres de marché + contrôles anti-rug on-chain + score 0-100.
+
+// Comptes de pools/bondings connus à exclure du calcul de concentration des holders.
+const POOL_AUTHORITIES = new Set([
+  '5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1', // Raydium AMM v4
+  'GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL', // Raydium CPMM
+  'WLHv2UAZm6z4KyaaELi5pjdbJh6RESMva1Rnn8pJVVh', // Raydium LaunchLab
+]);
+
+const isPumpCurve = p => p.dexId === 'pumpfun';
+
+/** Filtres « marché » à partir des données DexScreener. Pur et testable. */
+export function marketCheck(pair, s, now = Date.now()) {
+  const reasons = [];
+  const fails = [];
+  const ageMin = pair.pairCreatedAt ? (now - pair.pairCreatedAt) / 60000 : NaN;
+  const mcap = pair.marketCap || pair.fdv || 0;
+  const liq = pair.liquidity?.usd;
+  const vol5 = pair.volume?.m5 || 0;
+  const buys = pair.txns?.m5?.buys || 0;
+  const sells = pair.txns?.m5?.sells || 0;
+  const ratio = buys / Math.max(1, sells);
+  const ch5 = pair.priceChange?.m5 ?? 0;
+  const socials = (pair.info?.socials?.length || 0) + (pair.info?.websites?.length || 0);
+
+  const need = (ok, label) => (ok ? reasons : fails).push(label);
+  need(ageMin >= s.ageMinMin && ageMin <= s.ageMaxMin, `âge ${fmt(ageMin)} min`);
+  need(mcap >= s.mcapMin && mcap <= s.mcapMax, `mcap $${k(mcap)}`);
+  if (!isPumpCurve(pair)) need((liq || 0) >= s.liqMin, `liq $${k(liq || 0)}`);
+  need(vol5 >= s.vol5mMin, `vol5m $${k(vol5)}`);
+  need(buys >= s.buys5mMin, `${buys} achats/5m`);
+  need(ratio >= s.buySellRatioMin, `ratio A/V ${ratio.toFixed(2)}`);
+  need(ch5 >= s.change5mMin && ch5 <= s.change5mMax, `5m ${ch5}%`);
+  if (s.requireSocials) need(socials > 0, socials ? 'réseaux ok' : 'pas de réseaux');
+
+  // Score : momentum + flux acheteur + profondeur + jeunesse + réseaux
+  let score = 0;
+  score += clamp((ratio - 1) * 40, 0, 25);                 // pression acheteuse
+  score += clamp(Math.log10(Math.max(1, vol5)) * 6 - 15, 0, 20); // volume 5m
+  score += clamp(buys / 4, 0, 15);                          // nb d'acheteurs
+  score += ch5 > 0 ? clamp(ch5 / 3, 0, 15) : 0;             // momentum sans FOMO extrême
+  if (ch5 > 100) score -= 10;
+  const liqRatio = isPumpCurve(pair) ? 0.15 : (liq || 0) / Math.max(1, mcap);
+  score += clamp(liqRatio * 50, 0, 10);                     // liquidité vs mcap
+  score += ageMin <= 15 ? 5 : 0;
+  score += socials ? clamp(socials * 3, 0, 10) : 0;
+
+  return { pass: fails.length === 0, score: Math.round(clamp(score, 0, 100)), reasons, fails, ageMin, mcap, liq, ratio };
+}
+
+/** Contrôles on-chain : autorités révoquées + concentration des holders. */
+export async function onchainCheck(rpc, pair, s) {
+  const mint = pair.baseToken.address;
+  const out = { pass: true, fails: [], reasons: [], decimals: null };
+  try {
+    const info = await rpc.call('getAccountInfo', [mint, { encoding: 'jsonParsed' }]);
+    const parsed = info?.value?.data?.parsed?.info;
+    if (!parsed) throw new Error('mint illisible');
+    out.decimals = parsed.decimals;
+    const supply = Number(parsed.supply) / 10 ** parsed.decimals;
+    if (s.requireMintRevoked) (parsed.mintAuthority ? out.fails : out.reasons).push(parsed.mintAuthority ? 'mint authority active' : 'mint révoqué');
+    if (s.requireFreezeRevoked) (parsed.freezeAuthority ? out.fails : out.reasons).push(parsed.freezeAuthority ? 'freeze authority active' : 'freeze révoqué');
+    if (out.fails.length) { out.pass = false; return out; }
+
+    const largest = await rpc.call('getTokenLargestAccounts', [mint]);
+    const accounts = (largest?.value || []).slice(0, 20);
+    const owners = await rpc.call('getMultipleAccounts', [accounts.map(a => a.address), { encoding: 'jsonParsed' }]);
+    const holders = accounts.map((a, i) => ({
+      owner: owners?.value?.[i]?.data?.parsed?.info?.owner,
+      pct: supply ? (Number(a.uiAmount || 0) / supply) * 100 : 0,
+    })).filter(h => h.owner !== pair.pairAddress && !POOL_AUTHORITIES.has(h.owner));
+
+    // Les comptes de pool non reconnus ressemblent à un holder géant : sur une courbe pump.fun
+    // le premier compte est toujours la courbe, on l'exclut si DexScreener ne l'a pas identifiée.
+    if (isPumpCurve(pair) && holders.length && holders[0].pct > 50) holders.shift();
+
+    const top10 = holders.slice(0, 10).reduce((a, h) => a + h.pct, 0);
+    const top1 = holders[0]?.pct || 0;
+    (top10 <= s.top10MaxPct ? out.reasons : out.fails).push(`top10 ${top10.toFixed(1)}%`);
+    (top1 <= s.topHolderMaxPct ? out.reasons : out.fails).push(`top1 ${top1.toFixed(1)}%`);
+    out.top10 = top10;
+    out.pass = out.fails.length === 0;
+  } catch (e) {
+    out.reasons.push(`vérif on-chain impossible (${e.message})`);
+    if (s.rejectIfCheckFails) { out.pass = false; out.fails.push('vérif on-chain impossible'); }
+  }
+  return out;
+}
+
+/**
+ * Décision de sortie pour une position. Pur : ne fait que lire l'état.
+ * Retourne null (garder) ou { pct, reason, urgent }.
+ */
+export function exitDecision(pos, pair, price, s, now = Date.now()) {
+  const pnl = (price / pos.entryPrice - 1) * 100;
+  const fromPeak = (1 - price / pos.peakPrice) * 100;
+  const peakPnl = (pos.peakPrice / pos.entryPrice - 1) * 100;
+  const liq = pair?.liquidity?.usd;
+  const buys = pair?.txns?.m5?.buys || 0;
+  const sells = pair?.txns?.m5?.sells || 0;
+
+  // 1. Détection de rug → sortie d'urgence de toute la position
+  if (pos.entryLiq && liq != null && liq < pos.entryLiq * (1 - s.rugLiqDropPct / 100))
+    return { pct: 100, reason: `RUG : liquidité -${Math.round((1 - liq / pos.entryLiq) * 100)}%`, urgent: true };
+  if (pos.lastPrice && price < pos.lastPrice * (1 - s.rugTickDropPct / 100))
+    return { pct: 100, reason: `RUG : chute brutale ${Math.round((price / pos.lastPrice - 1) * 100)}%`, urgent: true };
+  if (pnl < 0 && sells > Math.max(10, buys * s.rugSellPressure))
+    return { pct: 100, reason: `RUG : pression vendeuse ${sells}V/${buys}A`, urgent: true };
+
+  // 2. Stop loss
+  if (pnl <= -s.stopLossPct) return { pct: 100, reason: `stop loss ${pnl.toFixed(1)}%` };
+  // 3. Take profits
+  if (pnl >= s.tp2Pct) return { pct: 100, reason: `TP2 +${pnl.toFixed(1)}%` };
+  if (!pos.tp1Done && pnl >= s.tp1Pct) return { pct: s.tp1SellPct, reason: `TP1 +${pnl.toFixed(1)}%`, tp1: true };
+  // 4. Trailing stop
+  if (peakPnl >= s.trailingActivatePct && fromPeak >= s.trailingPct)
+    return { pct: 100, reason: `trailing (-${fromPeak.toFixed(1)}% du plus haut, pnl ${pnl.toFixed(1)}%)` };
+  // 5. Durée max
+  if ((now - pos.openedAt) / 60000 >= s.maxHoldMin) return { pct: 100, reason: `durée max (${pnl.toFixed(1)}%)` };
+  return null;
+}
+
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const fmt = x => (Number.isFinite(x) ? x.toFixed(1) : '?');
+export const k = x => (x >= 1e6 ? (x / 1e6).toFixed(2) + 'M' : x >= 1e3 ? (x / 1e3).toFixed(1) + 'k' : Math.round(x) + '');

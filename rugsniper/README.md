@@ -1,0 +1,56 @@
+# 🎯 RugSniper — bot de sniping de memecoins Solana (app mobile)
+
+Application mobile installable (PWA) qui :
+
+1. **scanne le marché en direct** via l’API DexScreener (nouveaux profils, boosts) + les nouveaux pools GeckoTerminal ;
+2. **note chaque token** (âge, market cap, liquidité, volume 5 min, achats/ventes, momentum, réseaux) ;
+3. **vérifie les pièges à rug on-chain** : mint authority et freeze authority révoquées, concentration des holders (top 10, plus gros holder) ;
+4. **achète automatiquement** les meilleurs candidats via Jupiter (route pump.fun, PumpSwap, Raydium, Meteora…) ;
+5. **revend automatiquement** : take profit en 2 temps, trailing stop, stop loss, durée max, et **sortie d’urgence anti-rug** (liquidité retirée, chute brutale, pression vendeuse).
+
+L’idée « sniper les rugs » : entrer tôt sur les tokens qui ont du flux acheteur et sortir *avant* que le dev ou les gros holders ne vident la liquidité.
+
+## Installation sur le téléphone
+
+1. Ouvre **https://n2k754.github.io/web/** dans Chrome (Android) ou Safari (iPhone).
+2. Android : bouton **📲 Installer** dans l’app, ou menu ⋮ → *Installer l’application*.
+   iPhone : bouton Partager → *Sur l’écran d’accueil*.
+3. L’icône RugSniper apparaît sur ton écran d’accueil.
+
+## Démarrer
+
+1. **Teste d’abord en Simulation** (par défaut) : mêmes données live, mêmes règles, solde fictif. Regarde l’onglet *Journal*.
+2. Onglet **Réglages → RPC Solana** : mets une URL RPC gratuite [Helius](https://helius.dev) (`https://mainnet.helius-rpc.com/?api-key=…`). Le RPC public limite vite les requêtes, et les vérifications anti-rug en ont besoin.
+3. Onglet **Wallet** → *Créer un wallet bot*, choisis un PIN, sauvegarde la clé privée.
+4. **Alimenter depuis Phantom** : le bouton ouvre Phantom avec un transfert prérempli (Solana Pay).
+5. Passe en mode **Réel**, puis **▶ Démarrer le bot**. Le bot trade dès qu’il y a des fonds au-dessus de la réserve.
+
+## Pourquoi pas directement Phantom ou TradingView ?
+
+- **Phantom** demande une validation manuelle pour *chaque* transaction : impossible à automatiser. RugSniper utilise donc son propre wallet. Tu l’alimentes et tu le vides depuis Phantom, et tu peux **l’importer dans Phantom** (*Ajouter un compte → Importer une clé privée*) pour y voir les trades du bot.
+- **TradingView** sert aux graphiques et aux alertes. Il ne peut pas exécuter de swaps sur les DEX Solana : il n’est pas plus rapide. Le plus rapide est la signature locale + Jupiter + priority fees, ce que fait l’app.
+- **L’app DexScreener** du téléphone n’expose pas ses données aux autres apps. RugSniper lit directement l’API DexScreener (mêmes données). Chaque token a un lien qui ouvre l’app DexScreener.
+
+## Limites à connaître
+
+- **Le bot tourne quand l’app est ouverte au premier plan.** L’écran reste allumé automatiquement. Si tu verrouilles le téléphone ou changes d’app, le système met le bot en pause. Pour du 24h/24, il faudrait un serveur.
+- La clé du bot est chiffrée (AES-256, PIN) dans le stockage du navigateur. Ne mets sur ce wallet que ce que tu acceptes de perdre.
+- Aucune stratégie n’évite tous les rugs : un dev peut vendre en un seul bloc. Le coupe-circuit *Perte max / jour* arrête le bot.
+
+## Développement
+
+```bash
+cd rugsniper
+npm install
+npm test          # tests de la logique (filtres, sorties anti-rug, simulation, wallet)
+npm run build     # génère ../docs (servi par GitHub Pages)
+```
+
+| Fichier | Rôle |
+|---|---|
+| `src/dex.js` | DexScreener + GeckoTerminal |
+| `src/risk.js` | filtres d’entrée, score, contrôles on-chain, décisions de sortie |
+| `src/trader.js` | RPC Solana, Jupiter, trader réel / simulé |
+| `src/engine.js` | boucle scan → achat → suivi → vente |
+| `src/wallet.js` | wallet chiffré par PIN |
+| `src/main.js` | interface |

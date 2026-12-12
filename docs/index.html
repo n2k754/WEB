@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0f14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>RugSniper</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="icons/icon-192.png" alt=""> RugSniper</div>
+    <span id="modeBadge" class="badge">SIMULATION</span>
+  </header>
+
+  <main>
+    <!-- BOT -->
+    <section id="tab-bot" class="tab active">
+      <div class="card hero">
+        <div class="row between">
+          <div>
+            <div class="muted small">Solde <span id="balLabel">simulé</span></div>
+            <div class="big" id="balance">—</div>
+          </div>
+          <div class="right">
+            <div class="muted small">PnL du jour</div>
+            <div class="big" id="dayPnl">0</div>
+          </div>
+        </div>
+        <button id="toggleBot" class="btn primary wide">▶ Démarrer le bot</button>
+        <div class="muted small center" id="status">Arrêté</div>
+      </div>
+
+      <div class="card" id="installCard" hidden>
+        <b>Installer l’application</b>
+        <p class="small muted">Ajoute RugSniper à l’écran d’accueil pour l’ouvrir comme une app.</p>
+        <button id="installBtn" class="btn wide">📲 Installer</button>
+      </div>
+
+      <h3>Positions ouvertes <span id="posCount" class="muted"></span></h3>
+      <div id="positions"><p class="muted small">Aucune position.</p></div>
+      <button id="panic" class="btn danger wide" hidden>⚠ Tout vendre maintenant</button>
+
+      <h3>Activité</h3>
+      <div id="log" class="log"></div>
+    </section>
+
+    <!-- RADAR -->
+    <section id="tab-radar" class="tab">
+      <p class="small muted" id="radarInfo">Le radar s’alimente quand le bot tourne.</p>
+      <div id="radar"></div>
+    </section>
+
+    <!-- JOURNAL -->
+    <section id="tab-journal" class="tab">
+      <div class="card row between" id="stats"></div>
+      <div id="trades"></div>
+    </section>
+
+    <!-- WALLET -->
+    <section id="tab-wallet" class="tab">
+      <div class="card">
+        <b>Mode de trading</b>
+        <div class="seg">
+          <button data-mode="paper">Simulation</button>
+          <button data-mode="live">Réel</button>
+        </div>
+        <p class="small muted" id="modeHelp"></p>
+      </div>
+      <div id="walletBox"></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="tab-settings" class="tab">
+      <form id="settingsForm"></form>
+      <button id="saveSettings" class="btn primary wide">Enregistrer</button>
+      <button id="resetSettings" class="btn wide">Valeurs par défaut</button>
+      <button id="resetPaper" class="btn wide">Réinitialiser la simulation</button>
+    </section>
+  </main>
+
+  <nav>
+    <button data-tab="bot" class="active">🎯<span>Bot</span></button>
+    <button data-tab="radar">📡<span>Radar</span></button>
+    <button data-tab="journal">📒<span>Journal</span></button>
+    <button data-tab="wallet">👛<span>Wallet</span></button>
+    <button data-tab="settings">⚙️<span>Réglages</span></button>
+  </nav>
+
+  <dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
+  <div id="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>

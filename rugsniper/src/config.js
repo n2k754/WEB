@@ -1,0 +1,132 @@
+// Réglages par défaut du bot. Tout est modifiable dans l'onglet « Réglages ».
+export const SOL_MINT = 'So11111111111111111111111111111111111111112';
+export const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+
+export const DEFAULTS = {
+  // --- Mode ---
+  mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
+  paperStartSol: 1,
+
+  // --- Réseau ---
+  rpcUrl: 'https://api.mainnet-beta.solana.com',
+  jupiterBase: 'https://lite-api.jup.ag/swap/v1',
+  jupiterApiKey: '',
+  useGecko: true,             // source supplémentaire « nouveaux pools » (GeckoTerminal)
+
+  // --- Cadence ---
+  scanSec: 10,                // scan des nouveaux tokens
+  pollSec: 3,                 // suivi des positions ouvertes
+
+  // --- Taille / risque ---
+  tradeSol: 0.05,             // SOL engagés par trade
+  maxPositions: 3,
+  reserveSol: 0.03,           // jamais dépensé (frais réseau)
+  dailyLossLimitSol: 0.3,     // coupe-circuit : stop si perte du jour >= ce montant
+  slippageBps: 1500,          // 15 %
+  priorityMaxLamports: 2_000_000, // 0.002 SOL max de priority fee (Jupiter « veryHigh »)
+
+  // --- Filtres d'entrée (marché) ---
+  ageMinMin: 1,
+  ageMaxMin: 45,
+  mcapMin: 8_000,
+  mcapMax: 250_000,
+  liqMin: 6_000,              // ignoré pour les courbes pump.fun (pas de LP retirable)
+  vol5mMin: 3_000,
+  buys5mMin: 20,
+  buySellRatioMin: 1.15,
+  change5mMin: -5,
+  change5mMax: 150,
+  requireSocials: false,
+  minScore: 60,
+
+  // --- Filtres anti-rug (on-chain) ---
+  requireMintRevoked: true,
+  requireFreezeRevoked: true,
+  top10MaxPct: 30,
+  topHolderMaxPct: 10,
+  rejectIfCheckFails: true,
+
+  // --- Sorties ---
+  stopLossPct: 25,
+  tp1Pct: 40,
+  tp1SellPct: 50,
+  tp2Pct: 120,
+  trailingActivatePct: 20,
+  trailingPct: 20,
+  maxHoldMin: 15,
+
+  // --- Détection de rug en position ---
+  rugLiqDropPct: 35,          // liquidité qui fond de X % depuis l'entrée
+  rugTickDropPct: 30,         // chute brutale entre deux ticks
+  rugSellPressure: 3,         // ventes 5 min > X × achats et position perdante
+};
+
+const KEY = 'rs.settings.v1';
+
+export function loadSettings() {
+  try {
+    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
+  } catch {
+    return { ...DEFAULTS };
+  }
+}
+
+export function saveSettings(s) {
+  localStorage.setItem(KEY, JSON.stringify(s));
+}
+
+// Description des champs pour générer le formulaire de réglages.
+export const FIELDS = [
+  ['Réseau', [
+    ['rpcUrl', 'RPC Solana (Helius/QuickNode conseillé)', 'text'],
+    ['jupiterBase', 'API Jupiter', 'text'],
+    ['jupiterApiKey', 'Clé API Jupiter (optionnel)', 'text'],
+    ['useGecko', 'Source « nouveaux pools » GeckoTerminal', 'bool'],
+    ['scanSec', 'Scan toutes les (s)', 'num'],
+    ['pollSec', 'Suivi positions toutes les (s)', 'num'],
+  ]],
+  ['Taille & risque', [
+    ['paperStartSol', 'Capital simulation (SOL)', 'num'],
+    ['tradeSol', 'SOL par trade', 'num'],
+    ['maxPositions', 'Positions simultanées max', 'num'],
+    ['reserveSol', 'Réserve frais (SOL)', 'num'],
+    ['dailyLossLimitSol', 'Perte max / jour (SOL)', 'num'],
+    ['slippageBps', 'Slippage (bps, 1500 = 15 %)', 'num'],
+    ['priorityMaxLamports', 'Priority fee max (lamports)', 'num'],
+  ]],
+  ['Entrée : marché (DexScreener)', [
+    ['ageMinMin', 'Âge pair min (min)', 'num'],
+    ['ageMaxMin', 'Âge pair max (min)', 'num'],
+    ['mcapMin', 'Market cap min ($)', 'num'],
+    ['mcapMax', 'Market cap max ($)', 'num'],
+    ['liqMin', 'Liquidité min ($)', 'num'],
+    ['vol5mMin', 'Volume 5 min min ($)', 'num'],
+    ['buys5mMin', 'Achats 5 min min', 'num'],
+    ['buySellRatioMin', 'Ratio achats/ventes min', 'num'],
+    ['change5mMin', 'Variation 5 min min (%)', 'num'],
+    ['change5mMax', 'Variation 5 min max (%)', 'num'],
+    ['requireSocials', 'Exiger site / X / Telegram', 'bool'],
+    ['minScore', 'Score minimum (0-100)', 'num'],
+  ]],
+  ['Entrée : anti-rug (on-chain)', [
+    ['requireMintRevoked', 'Mint authority révoquée', 'bool'],
+    ['requireFreezeRevoked', 'Freeze authority révoquée', 'bool'],
+    ['top10MaxPct', 'Top 10 holders max (%)', 'num'],
+    ['topHolderMaxPct', 'Plus gros holder max (%)', 'num'],
+    ['rejectIfCheckFails', 'Rejeter si vérif impossible', 'bool'],
+  ]],
+  ['Sorties', [
+    ['stopLossPct', 'Stop loss (%)', 'num'],
+    ['tp1Pct', 'Take profit 1 (%)', 'num'],
+    ['tp1SellPct', 'Part vendue au TP1 (%)', 'num'],
+    ['tp2Pct', 'Take profit 2 : tout vendre (%)', 'num'],
+    ['trailingActivatePct', 'Trailing activé à partir de (%)', 'num'],
+    ['trailingPct', 'Trailing stop (% sous le plus haut)', 'num'],
+    ['maxHoldMin', 'Durée max en position (min)', 'num'],
+  ]],
+  ['Détection de rug (sortie d’urgence)', [
+    ['rugLiqDropPct', 'Liquidité retirée (%)', 'num'],
+    ['rugTickDropPct', 'Chute brutale en 1 tick (%)', 'num'],
+    ['rugSellPressure', 'Pression vendeuse (× achats)', 'num'],
+  ]],
+];

@@ -1,0 +1,249 @@
+// Moteur du bot : découverte → analyse → achat → suivi → vente (TP / SL / trailing / anti-rug).
+import { discoverTokens, fetchPairs, priceInSol, solUsd } from './dex.js';
+import { marketCheck, onchainCheck, exitDecision } from './risk.js';
+import { Rpc, LiveTrader, PaperTrader } from './trader.js';
+
+const STATE_KEY = 'rs.state.v1';
+const today = () => new Date().toISOString().slice(0, 10);
+
+export function loadState() {
+  let st;
+  try { st = JSON.parse(localStorage.getItem(STATE_KEY) || 'null'); } catch { st = null; }
+  st ||= {};
+  st.positions ||= [];
+  st.trades ||= [];
+  st.paper ||= null;
+  st.blacklist ||= [];
+  if (st.day !== today()) { st.day = today(); st.dayPnl = 0; }
+  return st;
+}
+
+export class Engine {
+  constructor({ settings, keypair, onUpdate, onLog, onTrade }) {
+    this.s = settings;
+    this.kp = keypair;
+    this.onUpdate = onUpdate || (() => {});
+    this.onLog = onLog || (() => {});
+    this.onTrade = onTrade || (() => {});
+    this.state = loadState();
+    if (!this.state.paper) this.resetPaper();
+    this.rpc = new Rpc(settings.rpcUrl);
+    this.watch = new Map();      // mint -> { src, firstSeen, nextCheck }
+    this.radar = [];             // dernières analyses
+    this.blacklist = new Set(this.state.blacklist);
+    this.running = false;
+    this.busy = new Set();
+    this.balance = null;
+    this.lastScan = null;
+    this.makeTrader();
+  }
+
+  makeTrader() {
+    this.trader = this.s.mode === 'live'
+      ? (this.kp ? new LiveTrader(this.s, this.kp) : null)
+      : new PaperTrader(this.s, this.state.paper);
+  }
+
+  resetPaper() {
+    this.state.paper = { sol: Number(this.s.paperStartSol) || 1, holdings: {} };
+    this.state.positions = this.state.positions.filter(p => p.mode !== 'paper');
+    this.save();
+  }
+
+  save() {
+    this.state.blacklist = [...(this.blacklist || [])].slice(-2000);
+    localStorage.setItem(STATE_KEY, JSON.stringify(this.state));
+  }
+
+  log(msg, level = 'info') { this.onLog({ t: Date.now(), msg, level }); }
+
+  get positions() { return this.state.positions.filter(p => p.mode === this.s.mode && p.open); }
+
+  // ------------------------------------------------------------------ cycle de vie
+  async start() {
+    if (this.running) return;
+    if (this.s.mode === 'live' && !this.trader) throw new Error('Déverrouille le wallet du bot pour trader en réel');
+    if (this.state.day !== today()) { this.state.day = today(); this.state.dayPnl = 0; }
+    this.running = true;
+    this.log(`Bot démarré (${this.s.mode === 'live' ? 'RÉEL' : 'simulation'})`, 'ok');
+    this.loop('scan', () => this.scan(), this.s.scanSec * 1000);
+    this.loop('monitor', () => this.monitor(), this.s.pollSec * 1000);
+    await this.refreshBalance();
+  }
+
+  stop(reason = 'arrêt manuel') {
+    if (!this.running) return;
+    this.running = false;
+    clearTimeout(this.timers?.scan); clearTimeout(this.timers?.monitor);
+    this.log(`Bot arrêté : ${reason}`, 'warn');
+    this.onUpdate();
+  }
+
+  loop(name, fn, every) {
+    this.timers ||= {};
+    const tick = async () => {
+      if (!this.running) return;
+      try { await fn(); } catch (e) { this.log(`${name} : ${e.message}`, 'err'); }
+      if (this.running) this.timers[name] = setTimeout(tick, every);
+      this.onUpdate();
+    };
+    tick();
+  }
+
+  async refreshBalance() {
+    try { this.balance = this.trader ? await this.trader.balance() : null; } catch (e) { this.log(`solde : ${e.message}`, 'err'); }
+    this.onUpdate();
+  }
+
+  // ------------------------------------------------------------------ scan / entrée
+  async scan() {
+    const s = this.s;
+    const { tokens, errors } = await discoverTokens({ useGecko: s.useGecko });
+    errors.forEach(e => this.log(`source : ${e}`, 'warn'));
+    const now = Date.now();
+    for (const [mint, src] of tokens) {
+      if (!this.watch.has(mint) && !this.blacklist.has(mint)) this.watch.set(mint, { src, firstSeen: now, nextCheck: 0 });
+    }
+    // Purge : vieux tokens et liste trop longue
+    for (const [mint, w] of this.watch) if (now - w.firstSeen > (s.ageMaxMin + 5) * 60000) this.watch.delete(mint);
+    while (this.watch.size > 150) this.watch.delete(this.watch.keys().next().value);
+
+    const due = [...this.watch].filter(([, w]) => w.nextCheck <= now).map(([m]) => m).slice(0, 90);
+    this.lastScan = { t: now, discovered: tokens.size, watching: this.watch.size };
+    if (!due.length) return;
+
+    const pairs = await fetchPairs(due);
+    const sol = await solUsd();
+    const candidates = [];
+    for (const mint of due) {
+      const pair = pairs.get(mint);
+      const w = this.watch.get(mint);
+      if (!pair) { w.nextCheck = now + 30_000; continue; }
+      const m = marketCheck(pair, s, now);
+      this.pushRadar({ mint, pair, src: w.src, ...m, stage: m.pass ? 'candidat' : 'filtré' });
+      if (m.pass && m.score >= s.minScore) candidates.push({ mint, pair, m });
+      else w.nextCheck = now + 20_000; // ré-analyse plus tard (volume/âge évoluent)
+    }
+
+    candidates.sort((a, b) => b.m.score - a.m.score);
+    for (const c of candidates) {
+      if (!this.running) break;
+      if (this.positions.length >= s.maxPositions) break;
+      if (this.positions.some(p => p.mint === c.mint)) continue;
+      if (-this.state.dayPnl >= s.dailyLossLimitSol) { this.stop('perte max du jour atteinte'); break; }
+      await this.tryEnter(c, sol);
+    }
+  }
+
+  async tryEnter({ mint, pair, m }, solUsdPrice) {
+    const s = this.s;
+    const oc = await onchainCheck(this.rpc, pair, s);
+    const sym = pair.baseToken.symbol;
+    if (!oc.pass) {
+      this.blacklist.add(mint); this.watch.delete(mint);
+      this.pushRadar({ mint, pair, ...m, fails: [...m.fails, ...oc.fails], reasons: [...m.reasons, ...oc.reasons], stage: 'anti-rug ✗' });
+      this.log(`✗ ${sym} rejeté : ${oc.fails.join(', ')}`);
+      return;
+    }
+    const bal = await this.trader.balance();
+    this.balance = bal;
+    if (bal - s.reserveSol < s.tradeSol) { this.log(`Fonds insuffisants (${bal.toFixed(3)} SOL) — alimente le wallet du bot`, 'warn'); return; }
+
+    const price = priceInSol(pair, solUsdPrice);
+    if (!(price > 0)) return;
+    this.busy.add(mint);
+    this.log(`→ Achat ${sym} score ${m.score} (${[...m.reasons, ...oc.reasons].join(' · ')})`, 'ok');
+    try {
+      const r = await this.trader.buy(mint, s.tradeSol, price);
+      let decimals = oc.decimals;
+      if (s.mode === 'live' && decimals == null) decimals = (await this.rpc.call('getAccountInfo', [mint, { encoding: 'jsonParsed' }]))?.value?.data?.parsed?.info?.decimals ?? 6;
+      const units = s.mode === 'live' ? Number(r.tokenRaw) / 10 ** decimals : r.tokenRaw;
+      const entryPrice = s.tradeSol / units; // inclut slippage et frais réels
+      const pos = {
+        id: Date.now().toString(36), mode: s.mode, open: true, mint, sym,
+        name: pair.baseToken.name, url: pair.url, pairAddress: pair.pairAddress, dexId: pair.dexId,
+        decimals, units, solIn: s.tradeSol, solOut: 0, entryPrice, peakPrice: entryPrice,
+        lastPrice: price, entryLiq: pair.liquidity?.usd || null, openedAt: Date.now(), tp1Done: false,
+        buySig: r.sig, sells: [],
+      };
+      this.state.positions.push(pos);
+      this.blacklist.add(mint); this.watch.delete(mint);
+      this.save();
+      this.onTrade({ side: 'buy', pos });
+      this.log(`✓ Acheté ${sym} : ${s.tradeSol} SOL (${r.sig.slice(0, 10)}…)`, 'ok');
+    } catch (e) {
+      this.log(`Achat ${sym} échoué : ${e.message}`, 'err');
+    } finally {
+      this.busy.delete(mint);
+      this.refreshBalance();
+    }
+  }
+
+  // ------------------------------------------------------------------ suivi / sortie
+  async monitor() {
+    const open = this.positions;
+    if (!open.length) return;
+    const pairs = await fetchPairs(open.map(p => p.mint));
+    const sol = await solUsd();
+    for (const pos of open) {
+      const pair = pairs.get(pos.mint);
+      if (!pair || this.busy.has(pos.mint)) continue;
+      const price = priceInSol(pair, sol);
+      if (!(price > 0)) continue;
+      pos.peakPrice = Math.max(pos.peakPrice, price);
+      pos.pnlPct = (price / pos.entryPrice - 1) * 100;
+      pos.valueSol = pos.units * price;
+      const d = exitDecision(pos, pair, price, this.s);
+      pos.lastPrice = price;
+      pos.liq = pair.liquidity?.usd ?? null;
+      if (d) await this.exit(pos, d, price);
+    }
+    this.save();
+  }
+
+  async exit(pos, d, price) {
+    this.busy.add(pos.mint);
+    this.log(`← Vente ${d.pct}% ${pos.sym} : ${d.reason}`, d.urgent ? 'err' : 'info');
+    try {
+      const r = await this.trader.sell(pos.mint, d.pct, price);
+      pos.solOut += r.solOut;
+      pos.units = d.pct >= 100 ? 0 : pos.units * (1 - d.pct / 100);
+      pos.sells.push({ t: Date.now(), pct: d.pct, reason: d.reason, sol: r.solOut, sig: r.sig });
+      if (d.tp1) pos.tp1Done = true;
+      if (d.pct >= 100 || r.soldRaw === 0n) this.close(pos, d.reason);
+      this.onTrade({ side: 'sell', pos, reason: d.reason });
+    } catch (e) {
+      this.log(`Vente ${pos.sym} échouée : ${e.message} — nouvel essai au prochain tick`, 'err');
+    } finally {
+      this.busy.delete(pos.mint);
+      this.save();
+      this.refreshBalance();
+    }
+  }
+
+  close(pos, reason) {
+    pos.open = false;
+    pos.closedAt = Date.now();
+    pos.closeReason = reason;
+    pos.pnlSol = pos.solOut - pos.solIn;
+    this.state.dayPnl = (this.state.dayPnl || 0) + pos.pnlSol;
+    this.state.trades.unshift({ ...pos });
+    this.state.trades = this.state.trades.slice(0, 300);
+    this.state.positions = this.state.positions.filter(p => p !== pos);
+    this.log(`Position ${pos.sym} fermée : ${pos.pnlSol >= 0 ? '+' : ''}${pos.pnlSol.toFixed(4)} SOL (${reason})`, pos.pnlSol >= 0 ? 'ok' : 'warn');
+    if (-this.state.dayPnl >= this.s.dailyLossLimitSol && this.running) this.stop('perte max du jour atteinte');
+  }
+
+  async panicSellAll() {
+    const sol = await solUsd();
+    const pairs = await fetchPairs(this.positions.map(p => p.mint)).catch(() => new Map());
+    for (const pos of this.positions) {
+      const pair = pairs.get(pos.mint);
+      await this.exit(pos, { pct: 100, reason: 'vente manuelle', urgent: true }, pair ? priceInSol(pair, sol) : pos.lastPrice);
+    }
+  }
+
+  pushRadar(entry) {
+    this.radar = [{ ...entry, t: Date.now() }, ...this.radar.filter(r => r.mint !== entry.mint)].slice(0, 60);
+  }
+}
