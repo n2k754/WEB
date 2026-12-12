@@ -110,7 +110,8 @@ export async function discoverTokens({ useGecko = true } = {}) {
   for (const [res, src] of [[gecko, 'nouveau pool'], [trending, 'tendance']]) {
     if (res.status === 'fulfilled' && res.value?.data) for (const pool of res.value.data) add(geckoMint(pool), src);
   }
-  const errors = [profiles, boosts, gecko, topBoosts, trending].filter(r => r.status === 'rejected').map(r => r.reason?.message);
+  // « en pause » = conséquence d'un refus déjà signalé : inutile de le répéter.
+  const errors = [profiles, boosts, gecko, topBoosts, trending].filter(r => r.status === 'rejected').map(r => r.reason?.message).filter(m => !/en pause/.test(m || ''));
   return { tokens: out, errors: [...new Set(errors)] };
 }
 
