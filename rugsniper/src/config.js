@@ -4,7 +4,7 @@ export const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 
 export const DEFAULTS = {
   // --- Mode ---
-  settingsVersion: 2,
+  settingsVersion: 3,
   autoStart: true,            // le bot démarre tout seul à l'ouverture de l'app
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
   signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
@@ -18,7 +18,7 @@ export const DEFAULTS = {
   useGecko: true,             // source supplémentaire « nouveaux pools » (GeckoTerminal)
 
   // --- Cadence ---
-  scanSec: 10,                // scan des nouveaux tokens
+  scanSec: 6,                 // scan des nouveaux tokens (sniping : plus c'est rapide, plus on entre tôt)
   pollSec: 3,                 // suivi des positions ouvertes
 
   // --- Taille / risque ---
@@ -30,8 +30,8 @@ export const DEFAULTS = {
   priorityMaxLamports: 2_000_000, // 0.002 SOL max de priority fee (Jupiter « veryHigh »)
 
   // --- Filtres d'entrée (marché) ---
-  ageMinMin: 1,
-  ageMaxMin: 60,
+  ageMinMin: 0,               // sniper : on accepte les tokens dès leur apparition
+  ageMaxMin: 30,              // au-delà, ce n'est plus un lancement
   mcapMin: 8_000,
   mcapMax: 250_000,
   liqMin: 6_000,              // ignoré pour les courbes pump.fun (pas de LP retirable)
@@ -54,7 +54,11 @@ export const DEFAULTS = {
   rugcheckRejectCritical: true, // rejeter si risque critique (freeze, mint, LP non verrouillée, holders…)
   rugcheckRequired: false,    // rejeter si RugCheck ne répond pas
 
-  // --- Sorties ---
+  // --- Le bot décide des prix ---
+  autoPrice: true,            // cible, stop, trailing et durée calculés par le bot pour chaque token (selon le gain possible)
+  minRewardRisk: 2,           // n'achète que si gain possible ≥ X × risque
+
+  // --- Sorties (utilisées seulement si « Le bot décide des prix » est désactivé) ---
   stopLossPct: 25,
   tp1Pct: 40,
   tp1SellPct: 50,
@@ -74,6 +78,7 @@ const KEY = 'rs.settings.v1';
 // Anciennes valeurs par défaut remplacées : migrées seulement si l'utilisateur ne les avait pas changées.
 const MIGRATIONS = {
   2: { ageMaxMin: [45, 60], vol5mMin: [3000, 2000], buys5mMin: [20, 15], minScore: [60, 55] },
+  3: { scanSec: [10, 6], ageMinMin: [1, 0], ageMaxMin: [60, 30] },
 };
 
 export function loadSettings() {
@@ -142,7 +147,11 @@ export const FIELDS = [
     ['rugcheckRejectCritical', 'Rejeter les risques critiques', 'bool'],
     ['rugcheckRequired', 'Rejeter si RugCheck ne répond pas', 'bool'],
   ]],
-  ['Sorties', [
+  ['Le bot décide des prix', [
+    ['autoPrice', 'Le bot fixe lui-même cible / stop / trailing selon le gain possible', 'bool'],
+    ['minRewardRisk', 'Acheter seulement si gain possible ≥ X × risque', 'num'],
+  ]],
+  ['Sorties fixes (si le bot ne décide pas)', [
     ['stopLossPct', 'Stop loss (%)', 'num'],
     ['tp1Pct', 'Take profit 1 (%)', 'num'],
     ['tp1SellPct', 'Part vendue au TP1 (%)', 'num'],

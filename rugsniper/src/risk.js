@@ -43,7 +43,7 @@ export function marketCheck(pair, s, now = Date.now()) {
   if (ch5 > 100) score -= 10;
   const liqRatio = isPumpCurve(pair) ? 0.15 : (liq || 0) / Math.max(1, mcap);
   score += clamp(liqRatio * 50, 0, 10);                     // liquidité vs mcap
-  score += ageMin <= 15 ? 5 : 0;
+  score += ageMin <= 5 ? 10 : ageMin <= 15 ? 6 : ageMin <= 30 ? 2 : 0; // sniper : plus c'est frais, mieux c'est
   score += socials ? clamp(socials * 3, 0, 10) : 0;
 
   return { pass: fails.length === 0, score: Math.round(clamp(score, 0, 100)), reasons, fails, ageMin, mcap, liq, ratio };
@@ -108,16 +108,31 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
   if (pnl < 0 && sells > Math.max(10, buys * s.rugSellPressure))
     return { pct: 100, reason: `RUG : pression vendeuse ${sells}V/${buys}A`, urgent: true };
 
-  // 2. Stop loss
-  if (pnl <= -s.stopLossPct) return { pct: 100, reason: `stop loss ${pnl.toFixed(1)}%` };
+  // Plan décidé par le bot à l'entrée (sinon : seuils fixes des Réglages).
+  const x = s.autoPrice !== false && pos.plan ? pos.plan : null;
+  const stopLoss = x ? x.stopPct : s.stopLossPct;
+  const tp1 = x ? x.tp1Pct : s.tp1Pct;
+  const tp2 = x ? x.tp2Pct : s.tp2Pct;
+  const trailAct = x ? x.trailActPct : s.trailingActivatePct;
+  const trail = x ? x.trailPct : s.trailingPct;
+  const heldMin = (now - pos.openedAt) / 60000;
+
+  // 2. Stop loss (remonté au prix d'entrée une fois le TP1 encaissé : on ne perd plus sur ce trade)
+  if (x && pos.tp1Done && pnl <= 0) return { pct: 100, reason: `stop remonté à l'entrée (${pnl.toFixed(1)}%)` };
+  if (pnl <= -stopLoss) return { pct: 100, reason: `stop loss ${pnl.toFixed(1)}%` };
   // 3. Take profits
-  if (pnl >= s.tp2Pct) return { pct: 100, reason: `TP2 +${pnl.toFixed(1)}%` };
-  if (!pos.tp1Done && pnl >= s.tp1Pct) return { pct: s.tp1SellPct, reason: `TP1 +${pnl.toFixed(1)}%`, tp1: true };
+  if (pnl >= tp2) return { pct: 100, reason: `cible atteinte +${pnl.toFixed(1)}%` };
+  if (!pos.tp1Done && pnl >= tp1) return { pct: s.tp1SellPct, reason: `TP1 +${pnl.toFixed(1)}%`, tp1: true };
   // 4. Trailing stop
-  if (peakPnl >= s.trailingActivatePct && fromPeak >= s.trailingPct)
+  if (peakPnl >= trailAct && fromPeak >= trail)
     return { pct: 100, reason: `trailing (-${fromPeak.toFixed(1)}% du plus haut, pnl ${pnl.toFixed(1)}%)` };
-  // 5. Durée max
-  if ((now - pos.openedAt) / 60000 >= s.maxHoldMin) return { pct: 100, reason: `durée max (${pnl.toFixed(1)}%)` };
+  // 5. Le bot juge que l'élan est retombé alors que la position est gagnante
+  if (x && pnl >= 5 && sells >= 12 && sells > buys * 1.3)
+    return { pct: 100, reason: `élan retombé ${sells}V/${buys}A (pnl ${pnl.toFixed(1)}%)` };
+  // 6. Durée max (prolongée tant que le token reste fort)
+  const strong = x && pnl > 10 && fromPeak < 8 && buys > sells;
+  const holdLimit = (x ? x.maxHoldMin : s.maxHoldMin) * (strong ? 1.6 : 1);
+  if (heldMin >= holdLimit) return { pct: 100, reason: `durée max (${pnl.toFixed(1)}%)` };
   return null;
 }
 

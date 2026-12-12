@@ -1,6 +1,7 @@
 // Moteur du bot : découverte → analyse → achat → suivi → vente (TP / SL / trailing / anti-rug).
 import { discoverTokens, fetchPairs, priceInSol, solUsd } from './dex.js';
 import { marketCheck, safetyCheck, exitDecision } from './risk.js';
+import { planTrade } from './plan.js';
 import { Rpc, LiveTrader, PaperTrader } from './trader.js';
 import { rugcheckSummary } from './services.js';
 import { tokenInfo, configureJupiter } from './jupiter.js';
@@ -149,11 +150,11 @@ export class Engine {
       this.pushRadar({ mint, pair, src: w.src, ...m, stage: m.pass ? 'candidat' : 'filtré' });
       if (m.pass) passed++;
       if (m.pass && m.score >= s.minScore) candidates.push({ mint, pair, m });
-      else w.nextCheck = now + 20_000; // ré-analyse plus tard (volume/âge évoluent)
+      else w.nextCheck = now + (m.ageMin <= 10 ? 8_000 : 20_000); // sniper : les tokens très jeunes sont revus plus souvent
     }
 
     this.log(`Scan : ${tokens.size} tokens découverts, ${due.length} analysés, ${passed} passent les filtres, ${candidates.length} candidat${candidates.length > 1 ? 's' : ''}`, 'info', 'dex');
-    candidates.sort((a, b) => b.m.score - a.m.score);
+    candidates.sort((a, b) => (b.m.score + (b.m.ageMin <= 5 ? 5 : 0)) - (a.m.score + (a.m.ageMin <= 5 ? 5 : 0))); // à score égal, le plus frais d'abord
     for (const c of candidates) {
       if (!this.running) break;
       if (this.positions.length >= s.maxPositions) break;
@@ -166,6 +167,14 @@ export class Engine {
   async tryEnter({ mint, pair, m }, solUsdPrice) {
     const s = this.s;
     const sym = pair.baseToken.symbol;
+    // Le bot décide du prix : gain possible vs risque (calcul local, avant les appels réseau anti-rug).
+    const plan = s.autoPrice !== false ? planTrade(pair, m, s) : null;
+    const retry = (stage, msg, wait) => {
+      if (this.watch.get(mint)) this.watch.get(mint).nextCheck = Date.now() + wait;
+      this.pushRadar({ mint, pair, ...m, fails: [...m.fails, msg], stage });
+      this.log(`✗ ${sym} : ${msg}`, 'info');
+    };
+    if (plan && !plan.ok) return retry('gain/risque insuffisant', `${plan.why} < ${s.minRewardRisk}`, 20_000);
     const sc = await safetyCheck({ pair, s, rpc: this.rpc, tokenInfo, rugcheck: rugcheckSummary });
     if (sc.rugcheck) this.log(`${sc.rugcheck.pass ? '✓' : '✗'} ${sym} : ${sc.rugcheck.label}`, sc.rugcheck.pass ? 'ok' : 'warn', 'rug');
     if (!sc.pass) {
@@ -175,6 +184,19 @@ export class Engine {
       this.log(`✗ ${sym} ${sc.definitive ? 'rejeté' : 'mis en attente'} : ${sc.fails.join(', ')}`, sc.definitive ? 'info' : 'warn');
       return;
     }
+    // Le prix a pu bouger pendant les vérifications anti-rug : le bot rachète au prix du moment, pas à l'ancien.
+    let buyPair = pair;
+    let buyPrice = priceInSol(pair, solUsdPrice);
+    if (plan) {
+      const fresh = await fetchPairs([mint], { ttlMs: 0 }).then(r => r.get(mint)).catch(() => null);
+      const p = fresh ? priceInSol(fresh, solUsdPrice) : 0;
+      if (p > 0) {
+        const move = (p / buyPrice - 1) * 100;
+        if (move > plan.maxChasePct) return retry('prix déjà parti', `prix +${move.toFixed(1)}% depuis l'analyse (max accepté +${plan.maxChasePct}%) — j'attends un repli`, 10_000);
+        if (move < -12) return retry('chute en cours', `prix ${move.toFixed(1)}% depuis l'analyse — je n'achète pas un token qui chute`, 20_000);
+        buyPair = fresh; buyPrice = p;
+      }
+    }
     this.pushRadar({ mint, pair, ...m, reasons: [...m.reasons, ...sc.reasons], stage: 'acheté' });
     const bal = await this.trader.balance();
     this.balance = bal;
@@ -183,8 +205,8 @@ export class Engine {
       if (this.watch.get(mint)) this.watch.get(mint).nextCheck = Date.now() + 30_000;
       return;
     }
-    this.log(`→ Achat ${sym} score ${m.score} · anti-rug ${sc.sources.join('+') || '—'} (${[...m.reasons, ...sc.reasons].join(' · ')})`, 'ok');
-    await this.openPosition(pair, priceInSol(pair, solUsdPrice), sc.decimals);
+    this.log(`→ Snipe ${sym} score ${m.score}${plan ? ` · ${plan.why} · cible +${plan.tp2Pct}% / stop −${plan.stopPct}%` : ''} · anti-rug ${sc.sources.join('+') || '—'} (${[...m.reasons, ...sc.reasons].join(' · ')})`, 'ok');
+    await this.openPosition(buyPair, buyPrice, sc.decimals, s.tradeSol, plan);
   }
 
   /** Achat manuel depuis l'onglet Marché (mêmes sorties automatiques ensuite). */
@@ -195,7 +217,8 @@ export class Engine {
     const bal = await this.trader.balance();
     if (bal - this.s.reserveSol < sol) throw new Error(`Fonds insuffisants (${bal.toFixed(3)} SOL)`);
     this.log(`→ Achat manuel ${pair.baseToken.symbol} : ${sol} SOL`, 'ok');
-    const ok = await this.openPosition(pair, priceInSol(pair, await solUsd()), null, sol);
+    const plan = this.s.autoPrice !== false ? planTrade(pair, marketCheck(pair, this.s), this.s) : null;
+    const ok = await this.openPosition(pair, priceInSol(pair, await solUsd()), null, sol, plan);
     if (!ok) throw new Error('Achat échoué (voir les actions)');
   }
 
@@ -206,7 +229,7 @@ export class Engine {
     return 6; // pump.fun et la plupart des memecoins Solana
   }
 
-  async openPosition(pair, price, decimals, sol = this.s.tradeSol) {
+  async openPosition(pair, price, decimals, sol = this.s.tradeSol, plan = null) {
     const s = this.s;
     const mint = pair.baseToken.address;
     const sym = pair.baseToken.symbol;
@@ -223,7 +246,7 @@ export class Engine {
         name: pair.baseToken.name, url: pair.url, pairAddress: pair.pairAddress, dexId: pair.dexId,
         decimals, units, solIn: sol, solOut: 0, entryPrice, peakPrice: entryPrice,
         lastPrice: price, entryLiq: pair.liquidity?.usd || null, openedAt: Date.now(), tp1Done: false,
-        buySig: r.sig, sells: [],
+        buySig: r.sig, sells: [], plan,
       };
       this.state.positions.push(pos);
       this.blacklist.add(mint); this.watch.delete(mint);

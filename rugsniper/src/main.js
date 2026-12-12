@@ -7,6 +7,7 @@ import { phantomProvider, connectPhantom, openInPhantomLink, tradingViewWidget, 
 import { runConnectScreen, renderStrip, svcChip, status as svcStatus, SERVICES, short } from './connect.js';
 import * as W from './wallet.js';
 import { initMarket } from './market.js';
+import { isNewer } from './version.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -125,7 +126,7 @@ function render() {
       <div class="row between"><span class="t">${esc(p.sym)} <span class="muted small">${esc(p.dexId)}</span></span>
         <span class="${(p.pnlPct || 0) >= 0 ? 'pos' : 'neg'}"><b>${signed(p.pnlPct || 0, 1)}%</b></span></div>
       <div class="small muted">Mise ${sol(p.solIn, 3)} · Valeur ${sol(p.valueSol, 4)} · depuis ${Math.round((Date.now() - p.openedAt) / 60000)} min${p.tp1Done ? ' · TP1 ✓' : ''}</div>
-      <div class="small muted">Touche pour le graphique</div>
+      <div class="small muted">${p.plan ? `Le bot vise +${p.plan.tp2Pct}% · stop −${p.plan.stopPct}% · ` : ''}Touche pour le graphique</div>
     </div>`).join('') : '<p class="muted small">Aucune position.</p>';
   document.querySelectorAll('[data-pos]').forEach(el => el.onclick = () => showPosition(el.dataset.pos));
 
@@ -547,24 +548,37 @@ const market = initMarket({
   setInterval(checkUpdate, 5 * 60000);
 })();
 
-// Bandeau « nouvelle version » : l'hébergeur peut servir une ancienne copie quelques minutes.
+// Bandeau « nouvelle version » : affiché seulement si une version PLUS RÉCENTE est réellement servie
+// (version.json, index.html et app.js à jour). L'hébergeur peut servir quelques minutes des fichiers de
+// versions différentes : dans ce cas on attend, sans bandeau.
 async function checkUpdate() {
   try {
+    const bar = $('#updBar');
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
     const { version } = await r.json();
-    if (version && version !== __APP_VERSION__ && !$('#updBar')) {
-      const bar = document.createElement('div');
-      bar.id = 'updBar';
-      bar.innerHTML = '<span>Nouvelle version de RugSniper disponible</span><button class="btn small">Mettre à jour</button>';
-      bar.querySelector('button').onclick = async () => {
-        const regs = await navigator.serviceWorker?.getRegistrations?.() || [];
-        await Promise.all(regs.map(x => x.update().catch(() => {})));
-        const keys = await caches?.keys?.() || [];
-        await Promise.all(keys.map(k => caches.delete(k)));
-        location.reload();
-      };
-      document.body.appendChild(bar);
-    }
+    if (!isNewer(version, __APP_VERSION__)) { bar?.remove(); return; }
+    if (bar) return;
+    let tried = null;
+    try { tried = localStorage.getItem('rs.updTried'); } catch { /* stockage indisponible */ }
+    if (tried === String(version)) return; // déjà tenté : l'hébergeur sert encore l'ancienne copie
+    const [html, js] = await Promise.all([
+      fetch(`index.html?t=${Date.now()}`, { cache: 'no-store' }).then(x => x.text()),
+      fetch(`app.js?t=${Date.now()}`, { cache: 'no-store' }).then(x => x.text()),
+    ]);
+    if (!html.includes(`app.js?v=${version}`) || !js.includes(`"${version}"`)) return;
+    const el = document.createElement('div');
+    el.id = 'updBar';
+    el.innerHTML = '<span>Nouvelle version de RugSniper disponible</span><button class="btn small">Mettre à jour</button>';
+    el.querySelector('button').onclick = async () => {
+      try { localStorage.setItem('rs.updTried', String(version)); } catch { /* ignore */ }
+      const regs = await navigator.serviceWorker?.getRegistrations?.() || [];
+      await Promise.all(regs.map(x => x.update().catch(() => {})));
+      const keys = await caches?.keys?.() || [];
+      await Promise.all(keys.map(k => caches.delete(k)));
+      location.replace(`${location.pathname}?u=${version}`); // URL neuve : contourne la copie en cache de l'hébergeur
+    };
+    document.body.appendChild(el);
   } catch { /* hors ligne */ }
 }
+if (location.search.includes('u=')) history.replaceState(null, '', location.pathname); // nettoie l'URL après mise à jour
 setInterval(() => engine && render(), 5000);

@@ -6,7 +6,8 @@ Application mobile installable (PWA) qui :
 2. **note chaque token** (âge, market cap, liquidité, volume 5 min, achats/ventes, momentum, réseaux) ;
 3. **vérifie les pièges à rug on-chain** : mint authority et freeze authority révoquées, concentration des holders (top 10, plus gros holder) ;
 4. **achète automatiquement** les meilleurs candidats via Jupiter (route pump.fun, PumpSwap, Raydium, Meteora…) ;
-5. **revend automatiquement** : take profit en 2 temps, trailing stop, stop loss, durée max, et **sortie d’urgence anti-rug** (liquidité retirée, chute brutale, pression vendeuse).
+5. **décide lui-même des prix** : pour chaque token, le bot estime le *gain possible* (score, place pour monter, flux acheteur, jeunesse) et le *risque* (volatilité), n'achète que si gain ≥ 2 × risque, refuse de courir après un prix qui a déjà bondi pendant l'analyse (ou qui chute), puis fixe sa propre **cible, son stop, son trailing et sa durée** pour cette position ;
+6. **revend automatiquement** : TP1 puis stop remonté au prix d'entrée, cible, trailing, sortie si l'élan retombe, durée max (prolongée si le token reste fort), et **sortie d’urgence anti-rug** (liquidité retirée, chute brutale, pression vendeuse).
 
 L’idée « sniper les rugs » : entrer tôt sur les tokens qui ont du flux acheteur et sortir *avant* que le dev ou les gros holders ne vident la liquidité.
 
@@ -28,7 +29,9 @@ L’idée « sniper les rugs » : entrer tôt sur les tokens qui ont du flux ach
   (+ RugCheck), et les swaps par Jupiter *order → execute* (Jupiter diffuse et confirme la transaction).
   Secours : RPC des réglages, puis RPC publics, puis ancienne API Jupiter.
 - Une source anti-rug indisponible ne bloque plus le token définitivement : il est réessayé plus tard.
-- Bandeau « Nouvelle version disponible » quand l’app hébergée a été mise à jour.
+- Bandeau « Nouvelle version disponible » **uniquement** quand une version plus récente est réellement servie (version, page et code vérifiés) ; jamais pour une ancienne copie en cache.
+- **Mode sniper** : scan toutes les 6 s, tokens de 0 à 30 min, re-analyse toutes les 8 s pour les tokens de moins de 10 min, priorité aux plus frais.
+- Réglages → *Le bot décide des prix* : désactive-le pour revenir aux seuils fixes (TP/SL) de la section *Sorties fixes*.
 
 ## Démarrer
 
