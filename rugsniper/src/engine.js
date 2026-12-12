@@ -1,8 +1,9 @@
 // Moteur du bot : découverte → analyse → achat → suivi → vente (TP / SL / trailing / anti-rug).
 import { discoverTokens, fetchPairs, priceInSol, solUsd } from './dex.js';
-import { marketCheck, onchainCheck, exitDecision } from './risk.js';
+import { marketCheck, safetyCheck, exitDecision } from './risk.js';
 import { Rpc, LiveTrader, PaperTrader } from './trader.js';
-import { rugcheckSummary, rugcheckVerdict } from './services.js';
+import { rugcheckSummary } from './services.js';
+import { tokenInfo, configureJupiter } from './jupiter.js';
 
 const STATE_KEY = 'rs.state.v1';
 const today = () => new Date().toISOString().slice(0, 10);
@@ -22,6 +23,7 @@ export function loadState() {
 export class Engine {
   constructor({ settings, signer, onUpdate, onLog, onTrade }) {
     this.s = settings;
+    configureJupiter(settings);
     this.signer = signer; // keypairSigner (bot) ou phantomSigner, null en simulation
     this.onUpdate = onUpdate || (() => {});
     this.onLog = onLog || (() => {});
@@ -163,36 +165,26 @@ export class Engine {
 
   async tryEnter({ mint, pair, m }, solUsdPrice) {
     const s = this.s;
-    const oc = await onchainCheck(this.rpc, pair, s);
     const sym = pair.baseToken.symbol;
-    if (!oc.pass) {
-      this.blacklist.add(mint); this.watch.delete(mint);
-      this.pushRadar({ mint, pair, ...m, fails: [...m.fails, ...oc.fails], reasons: [...m.reasons, ...oc.reasons], stage: 'anti-rug ✗' });
-      this.log(`✗ ${sym} rejeté (on-chain) : ${oc.fails.join(', ')}`);
+    const sc = await safetyCheck({ pair, s, rpc: this.rpc, tokenInfo, rugcheck: rugcheckSummary });
+    if (sc.rugcheck) this.log(`${sc.rugcheck.pass ? '✓' : '✗'} ${sym} : ${sc.rugcheck.label}`, sc.rugcheck.pass ? 'ok' : 'warn', 'rug');
+    if (!sc.pass) {
+      if (sc.definitive) { this.blacklist.add(mint); this.watch.delete(mint); }
+      else if (this.watch.get(mint)) this.watch.get(mint).nextCheck = Date.now() + 45_000; // réessai plus tard
+      this.pushRadar({ mint, pair, ...m, fails: [...m.fails, ...sc.fails], reasons: [...m.reasons, ...sc.reasons], stage: sc.definitive ? 'anti-rug ✗' : 'vérif en attente' });
+      this.log(`✗ ${sym} ${sc.definitive ? 'rejeté' : 'mis en attente'} : ${sc.fails.join(', ')}`, sc.definitive ? 'info' : 'warn');
       return;
     }
-    if (s.useRugcheck) {
-      try {
-        const v = rugcheckVerdict(await rugcheckSummary(mint), s);
-        oc.reasons.push(v.label);
-        if (!v.pass) {
-          this.blacklist.add(mint); this.watch.delete(mint);
-          this.pushRadar({ mint, pair, ...m, fails: [...m.fails, ...v.fails], reasons: [...m.reasons, ...oc.reasons], stage: 'RugCheck ✗' });
-          this.log(`✗ ${sym} rejeté : ${v.fails.join(', ')}`, 'warn', 'rug');
-          return;
-        }
-        this.log(`✓ ${sym} validé : ${v.label}`, 'ok', 'rug');
-      } catch (e) {
-        this.log(`${sym} : RugCheck indisponible (${e.message})`, 'warn', 'rug');
-        if (s.rugcheckRequired) { this.watch.get(mint) && (this.watch.get(mint).nextCheck = Date.now() + 30_000); return; }
-      }
-    }
+    this.pushRadar({ mint, pair, ...m, reasons: [...m.reasons, ...sc.reasons], stage: 'acheté' });
     const bal = await this.trader.balance();
     this.balance = bal;
-    if (bal - s.reserveSol < s.tradeSol) { this.log(`Fonds insuffisants (${bal.toFixed(3)} SOL) — alimente le wallet depuis Phantom`, 'warn', 'phantom'); return; }
-
-    this.log(`→ Achat ${sym} score ${m.score} (${[...m.reasons, ...oc.reasons].join(' · ')})`, 'ok');
-    await this.openPosition(pair, priceInSol(pair, solUsdPrice), oc.decimals);
+    if (bal - s.reserveSol < s.tradeSol) {
+      this.log(`Fonds insuffisants (${bal.toFixed(3)} SOL) — alimente le wallet depuis Phantom`, 'warn', 'phantom');
+      if (this.watch.get(mint)) this.watch.get(mint).nextCheck = Date.now() + 30_000;
+      return;
+    }
+    this.log(`→ Achat ${sym} score ${m.score} · anti-rug ${sc.sources.join('+') || '—'} (${[...m.reasons, ...sc.reasons].join(' · ')})`, 'ok');
+    await this.openPosition(pair, priceInSol(pair, solUsdPrice), sc.decimals);
   }
 
   /** Achat manuel depuis l'onglet Marché (mêmes sorties automatiques ensuite). */
@@ -207,6 +199,13 @@ export class Engine {
     if (!ok) throw new Error('Achat échoué (voir les actions)');
   }
 
+  /** Décimales d'un token, sans jamais échouer (l'achat est déjà fait à ce stade). */
+  async decimalsOf(mint) {
+    try { const d = (await tokenInfo(mint)).decimals; if (Number.isInteger(d)) return d; } catch { /* suivant */ }
+    try { const d = (await this.rpc.call('getAccountInfo', [mint, { encoding: 'jsonParsed' }]))?.value?.data?.parsed?.info?.decimals; if (Number.isInteger(d)) return d; } catch { /* suivant */ }
+    return 6; // pump.fun et la plupart des memecoins Solana
+  }
+
   async openPosition(pair, price, decimals, sol = this.s.tradeSol) {
     const s = this.s;
     const mint = pair.baseToken.address;
@@ -216,7 +215,7 @@ export class Engine {
     if (this.signer?.kind === 'phantom' && s.mode === 'live') this.log(`Valide l’achat de ${sym} dans Phantom…`, 'warn', 'phantom');
     try {
       const r = await this.trader.buy(mint, sol, price);
-      if (s.mode === 'live' && decimals == null) decimals = (await this.rpc.call('getAccountInfo', [mint, { encoding: 'jsonParsed' }]))?.value?.data?.parsed?.info?.decimals ?? 6;
+      if (s.mode === 'live' && decimals == null) decimals = await this.decimalsOf(mint);
       const units = s.mode === 'live' ? Number(r.tokenRaw) / 10 ** decimals : r.tokenRaw;
       const entryPrice = sol / units; // inclut slippage et frais réels
       const pos = {
@@ -231,7 +230,7 @@ export class Engine {
       this.save();
       this.ensureMonitor();
       this.onTrade({ side: 'buy', pos });
-      this.log(`✓ Acheté ${sym} : ${sol} SOL (${r.sig.slice(0, 10)}…)`, 'ok', s.mode === 'live' && this.signer?.kind === 'phantom' ? 'phantom' : 'bot');
+      this.log(`✓ Acheté ${sym} : ${sol} SOL${r.via ? ' via ' + r.via : ''} (${String(r.sig).slice(0, 10)}…)`, 'ok', s.mode === 'live' && this.signer?.kind === 'phantom' ? 'phantom' : 'bot');
       this.log(`Graphique ${sym} prêt (touche la position)`, 'info', 'tv');
       return true;
     } catch (e) {

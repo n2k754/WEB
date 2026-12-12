@@ -19,6 +19,17 @@ L’idée « sniper les rugs » : entrer tôt sur les tokens qui ont du flux ach
    iPhone : bouton Partager → *Sur l’écran d’accueil*.
 3. L’icône RugSniper apparaît sur ton écran d’accueil.
 
+## Bot 100 % automatique
+
+- **Démarrage automatique** à l’ouverture de l’app (Réglages → Automatisation).
+- **Wallet gardé déverrouillé sur ce téléphone** (option à la création/au déverrouillage) : plus de PIN,
+  le mode réel reprend tout seul à chaque ouverture.
+- **Pas besoin de RPC Solana pour trader** : les contrôles anti-rug passent par l’audit des tokens Jupiter
+  (+ RugCheck), et les swaps par Jupiter *order → execute* (Jupiter diffuse et confirme la transaction).
+  Secours : RPC des réglages, puis RPC publics, puis ancienne API Jupiter.
+- Une source anti-rug indisponible ne bloque plus le token définitivement : il est réessayé plus tard.
+- Bandeau « Nouvelle version disponible » quand l’app hébergée a été mise à jour.
+
 ## Démarrer
 
 1. **Teste d’abord en Simulation** (par défaut) : mêmes données live, mêmes règles, solde fictif. Regarde l’onglet *Journal*.

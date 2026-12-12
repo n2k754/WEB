@@ -91,7 +91,7 @@ async function requestWake() {
 }
 function releaseWake() { wakeLock?.release?.(); wakeLock = null; }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && engine?.running) requestWake();
+  if (document.visibilityState === 'visible' && (engine?.running || engine?.monitoring)) requestWake();
 });
 
 // ------------------------------------------------------------------ rendu
@@ -265,7 +265,7 @@ async function renderBotWallet(prov, pa) {
       <div class="row" style="margin-top:8px"><button class="btn small" id="wCopy">Copier l’adresse</button>
         <a class="btn small" href="https://solscan.io/account/${esc(addr)}" target="_blank" rel="noopener">Solscan ↗</a></div>
       <p class="big" id="wBal" style="margin:12px 0 0;font-size:22px;font-weight:800">…</p>
-      ${keypair ? '' : '<button class="btn primary wide" id="wUnlock">Déverrouiller avec le PIN</button>'}
+      ${keypair ? `<label class="f" style="margin-top:8px"><span>Garder déverrouillé sur ce téléphone (démarrage 100 % automatique)</span><input type="checkbox" id="wKeep" ${W.isRemembered() ? 'checked' : ''}></label>` : '<button class="btn primary wide" id="wUnlock">Déverrouiller avec le PIN</button>'}
     </div>
     <div class="card">
       <b class="row">${svcChip('phantom')} Alimenter depuis Phantom</b>
@@ -305,6 +305,10 @@ async function renderBotWallet(prov, pa) {
     } catch (e) { addLog({ t: Date.now(), svc: 'phantom', level: 'err', msg: `Envoi refusé/échoué : ${e.message}` }); toast(e.message); }
   };
   if (!keypair) $('#wUnlock').onclick = unlock;
+  if ($('#wKeep')) $('#wKeep').onchange = async e => {
+    if (e.target.checked) { await W.rememberOnDevice(keypair); toast('Le wallet se déverrouillera tout seul'); }
+    else { await W.forgetDevice(); toast('PIN demandé à chaque ouverture'); }
+  };
   else {
     $('#wdMax').onclick = () => { $('#wdAmt').value = 'max'; };
     $('#wdGo').onclick = withdraw;
@@ -328,9 +332,11 @@ async function createWallet() {
     <p class="small">Sauvegarde cette clé privée (gestionnaire de mots de passe ou import dans Phantom). Elle ne sera plus affichée sans ton PIN.</p>
     <div class="addr">${esc(W.exportSecret(kp))}</div>
     <p class="small muted">Choisis un PIN pour chiffrer la clé sur ce téléphone :</p>
-    <input name="pin" type="password" inputmode="numeric" class="full" placeholder="PIN (4+ caractères)" required minlength="4">`, 'Créer');
+    <input name="pin" type="password" inputmode="numeric" class="full" placeholder="PIN (4+ caractères)" required minlength="4">
+    <label class="f"><span>Garder déverrouillé sur ce téléphone (bot 100 % automatique, plus de PIN à chaque ouverture)</span><input type="checkbox" name="keep" checked></label>`, 'Créer');
   if (!f) return;
   await W.saveWallet(kp, f.get('pin'));
+  if (f.get('keep')) await W.rememberOnDevice(kp).catch(() => {});
   keypair = kp; buildEngine(); renderWallet(); toast('Wallet bot créé');
 }
 
@@ -338,19 +344,25 @@ async function importWallet() {
   const f = await formDlg('Importer une clé privée', `
     <p class="small muted">Conseil : crée un compte Phantom dédié au bot plutôt que d’importer ton compte principal.</p>
     <textarea name="sk" rows="3" required placeholder="Clé privée base58"></textarea>
-    <input name="pin" type="password" inputmode="numeric" class="full" placeholder="PIN (4+ caractères)" required minlength="4" style="margin-top:8px">`, 'Importer');
+    <input name="pin" type="password" inputmode="numeric" class="full" placeholder="PIN (4+ caractères)" required minlength="4" style="margin-top:8px">
+    <label class="f"><span>Garder déverrouillé sur ce téléphone (bot 100 % automatique, plus de PIN à chaque ouverture)</span><input type="checkbox" name="keep" checked></label>`, 'Importer');
   if (!f) return;
   try {
     const kp = W.importSecret(f.get('sk'));
     await W.saveWallet(kp, f.get('pin'));
+    if (f.get('keep')) await W.rememberOnDevice(kp).catch(() => {});
     keypair = kp; buildEngine(); renderWallet(); toast('Wallet importé');
   } catch (e) { toast(e.message); }
 }
 
 async function unlock() {
-  const f = await formDlg('Déverrouiller', '<input name="pin" type="password" inputmode="numeric" class="full" placeholder="PIN" required>', 'OK');
+  const f = await formDlg('Déverrouiller', '<input name="pin" type="password" inputmode="numeric" class="full" placeholder="PIN" required>    <label class="f"><span>Garder déverrouillé sur ce téléphone (bot 100 % automatique, plus de PIN à chaque ouverture)</span><input type="checkbox" name="keep" checked></label>', 'OK');
   if (!f) return;
-  try { keypair = await W.unlockWallet(f.get('pin')); buildEngine(); renderWallet(); toast('Wallet déverrouillé'); }
+  try {
+    keypair = await W.unlockWallet(f.get('pin'));
+    if (f.get('keep')) await W.rememberOnDevice(keypair).catch(() => {});
+    buildEngine(); renderWallet(); toast('Wallet déverrouillé');
+  }
   catch (e) { toast(e.message); }
 }
 
@@ -402,6 +414,7 @@ async function setMode(mode) {
 
 // ------------------------------------------------------------------ réglages
 function renderSettings() {
+  $('#appVersion').textContent = `RugSniper version ${__APP_VERSION__}`;
   $('#settingsForm').innerHTML = FIELDS.map(([title, fields]) => `<fieldset><legend>${esc(title)}</legend>${fields.map(([key, label, type]) => {
     const v = settings[key];
     const input = type === 'bool' ? `<input type="checkbox" name="${key}" ${v ? 'checked' : ''}>`
@@ -490,9 +503,8 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); instal
 $('#installBtn').onclick = async () => { installEvt?.prompt(); await installEvt?.userChoice; $('#installCard').hidden = true; };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
-// En mode réel au démarrage, on revient en simulation tant que rien n'est déverrouillé.
-if (settings.mode === 'live') { settings.mode = 'paper'; saveSettings(settings); }
 if (settings.signer === 'phantom' && !phantomProvider()) { settings.signer = 'bot'; saveSettings(settings); }
+const wantedLive = settings.mode === 'live';
 
 function startConnect() {
   return runConnectScreen({
@@ -500,7 +512,18 @@ function startConnect() {
     onAddress: addr => { phantomAddr = addr; if (settings.phantomAddress !== addr) { settings.phantomAddress = addr; saveSettings(settings); } },
     onLog: addLog,
     onConnectPhantom: doConnectPhantom,
-  }).then(() => { if (!engine?.running) buildEngine(); renderLog(); });
+  }).then(async () => {
+    if (!engine?.running) buildEngine();
+    renderLog();
+    if (settings.autoStart && !engine.running) {
+      if (settings.mode === 'live' && !engine.trader) {
+        addLog({ t: Date.now(), svc: 'bot', level: 'warn', msg: 'Démarrage auto en attente : déverrouille le wallet (onglet Wallet)' });
+      } else {
+        addLog({ t: Date.now(), svc: 'bot', level: 'ok', msg: 'Démarrage automatique' });
+        await toggleBot();
+      }
+    }
+  });
 }
 
 const market = initMarket({
@@ -508,8 +531,39 @@ const market = initMarket({
   dialog: (title, html) => alertDlg(title, html),
 });
 
-buildEngine();
-renderLog();
-installHelp();
-startConnect();
+(async () => {
+  // Wallet gardé déverrouillé sur ce téléphone → le mode réel reprend tout seul.
+  keypair = await W.autoUnlock();
+  if (wantedLive && !(settings.signer === 'bot' ? keypair : phantomProvider())) {
+    settings.mode = 'paper'; saveSettings(settings);
+    addLog({ t: Date.now(), svc: 'bot', level: 'warn', msg: 'Mode réel suspendu : wallet verrouillé. Déverrouille-le (onglet Wallet) pour reprendre.' });
+  }
+  buildEngine();
+  renderLog();
+  installHelp();
+  startConnect();
+  checkUpdate();
+  setInterval(checkUpdate, 5 * 60000);
+})();
+
+// Bandeau « nouvelle version » : l'hébergeur peut servir une ancienne copie quelques minutes.
+async function checkUpdate() {
+  try {
+    const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+    const { version } = await r.json();
+    if (version && version !== __APP_VERSION__ && !$('#updBar')) {
+      const bar = document.createElement('div');
+      bar.id = 'updBar';
+      bar.innerHTML = '<span>Nouvelle version de RugSniper disponible</span><button class="btn small">Mettre à jour</button>';
+      bar.querySelector('button').onclick = async () => {
+        const regs = await navigator.serviceWorker?.getRegistrations?.() || [];
+        await Promise.all(regs.map(x => x.update().catch(() => {})));
+        const keys = await caches?.keys?.() || [];
+        await Promise.all(keys.map(k => caches.delete(k)));
+        location.reload();
+      };
+      document.body.appendChild(bar);
+    }
+  } catch { /* hors ligne */ }
+}
 setInterval(() => engine && render(), 5000);

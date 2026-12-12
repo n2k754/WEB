@@ -2,19 +2,41 @@
 // signé localement avec la clé du bot puis envoyé au RPC Solana. Mode « paper » = simulation.
 import { VersionedTransaction, SystemProgram, Transaction, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
 import { SOL_MINT } from './config.js';
+import * as J from './jupiter.js';
+
+// RPC publics essayés après celui des réglages (le RPC officiel refuse souvent les navigateurs mobiles).
+export const FALLBACK_RPCS = ['https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com'];
+let lastGoodRpc = null;
 
 export class Rpc {
-  constructor(url) { this.url = url; this.id = 0; }
+  constructor(url) { this.urls = [...new Set([url, ...FALLBACK_RPCS].filter(Boolean))]; this.id = 0; }
   async call(method, params = []) {
-    const r = await fetch(this.url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: ++this.id, method, params }),
-    });
-    if (r.status === 429) throw new Error('RPC limité (429) : mets un RPC Helius dans Réglages');
-    const j = await r.json();
-    if (j.error) throw new Error(`RPC ${method}: ${j.error.message}`);
-    return j.result;
+    const order = lastGoodRpc && this.urls.includes(lastGoodRpc) ? [lastGoodRpc, ...this.urls.filter(u => u !== lastGoodRpc)] : this.urls;
+    let lastErr;
+    for (const url of order) {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 10000);
+      try {
+        const r = await fetch(url, {
+          method: 'POST', signal: ctrl.signal,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: ++this.id, method, params }),
+        });
+        if (!r.ok) { lastErr = new Error(`RPC ${new URL(url).host} HTTP ${r.status}`); continue; }
+        const j = await r.json();
+        if (j.error) {
+          // Erreur « métier » (ex. compte inexistant) : inutile d'essayer un autre RPC.
+          if (![-32005, -32429, 429, 403].includes(j.error.code)) { lastGoodRpc = url; throw Object.assign(new Error(`RPC ${method}: ${j.error.message}`), { final: true }); }
+          lastErr = new Error(`RPC ${new URL(url).host} : ${j.error.message}`); continue;
+        }
+        lastGoodRpc = url;
+        return j.result;
+      } catch (e) {
+        if (e.final) throw e;
+        lastErr = new Error(e.name === 'AbortError' ? `RPC ${new URL(url).host} : délai dépassé` : `RPC ${new URL(url).host} injoignable`);
+      } finally { clearTimeout(t); }
+    }
+    throw new Error(`${lastErr?.message || 'RPC injoignable'} — ajoute un RPC gratuit Helius dans Réglages`);
   }
   async solBalance(pubkey) {
     const r = await this.call('getBalance', [pubkey, { commitment: 'confirmed' }]);
@@ -92,10 +114,12 @@ export class Jupiter {
  */
 export const keypairSigner = kp => ({
   kind: 'bot', owner: kp.publicKey.toBase58(), kp,
+  async sign(tx) { tx.sign([kp]); return tx; },
   async send(tx, rpc, lastValid) { tx.sign([kp]); return rpc.sendAndConfirm(tx.serialize(), lastValid); },
 });
 export const phantomSigner = (provider, owner) => ({
   kind: 'phantom', owner,
+  async sign(tx) { return provider.signTransaction(tx); },
   async send(tx, rpc, lastValid) {
     const { signature } = await provider.signAndSendTransaction(tx);
     return rpc.confirm(signature, lastValid);
@@ -112,35 +136,66 @@ export class LiveTrader {
     this.jup = new Jupiter(settings.jupiterBase, settings.jupiterApiKey);
     this.owner = this.signer.owner;
   }
-  balance() { return this.rpc.solBalance(this.owner); }
+  /** Solde SOL : via Jupiter (sans RPC), sinon via RPC. */
+  async balance() {
+    try { return (await J.holdings(this.owner)).sol; } catch { return this.rpc.solBalance(this.owner); }
+  }
 
+  async tokenRaw(mint) {
+    try {
+      const h = await J.holdings(this.owner);
+      return h.tokens.get(mint) || 0n;
+    } catch { return this.rpc.tokenBalanceRaw(this.owner, mint); }
+  }
+
+  /**
+   * Swap : 1) Jupiter order → signature locale → Jupiter execute (Jupiter diffuse et confirme, pas de RPC) ;
+   * 2) en secours : ancienne API quote/swap + envoi par RPC.
+   */
   async swap(inputMint, outputMint, amountRaw) {
-    const q = await this.jup.quote(inputMint, outputMint, amountRaw, this.s.slippageBps);
-    const { swapTransaction, lastValidBlockHeight } = await this.jup.swapTx(q, this.owner, this.s.priorityMaxLamports);
-    const tx = VersionedTransaction.deserialize(Uint8Array.from(atob(swapTransaction), c => c.charCodeAt(0)));
-    const sig = await this.signer.send(tx, this.rpc, lastValidBlockHeight);
-    return { sig, quote: q };
+    let firstErr;
+    let submitted = false;
+    try {
+      const o = await J.order(inputMint, outputMint, amountRaw, this.owner);
+      const tx = VersionedTransaction.deserialize(J.b64ToBytes(o.txB64));
+      const signed = await this.signer.sign(tx);
+      submitted = true;
+      const r = await J.execute(o.api, J.bytesToB64(signed.serialize()), o.requestId);
+      return { sig: r.signature, outRaw: r.outRaw ?? o.outAmount, via: 'Jupiter ' + o.api };
+    } catch (e) {
+      if (submitted) throw e; // la transaction a pu partir : ne jamais doubler l'ordre
+      firstErr = e;
+    }
+    try {
+      const q = await this.jup.quote(inputMint, outputMint, amountRaw, this.s.slippageBps);
+      const { swapTransaction, lastValidBlockHeight } = await this.jup.swapTx(q, this.owner, this.s.priorityMaxLamports);
+      const tx = VersionedTransaction.deserialize(J.b64ToBytes(swapTransaction));
+      const sig = await this.signer.send(tx, this.rpc, lastValidBlockHeight);
+      return { sig, outRaw: q.outAmount, via: 'Jupiter v1 + RPC' };
+    } catch (e) {
+      throw new Error(`${firstErr.message} | secours : ${e.message}`);
+    }
   }
 
   async buy(mint, sol) {
     const lamports = Math.floor(sol * LAMPORTS_PER_SOL);
-    const { sig, quote } = await this.swap(SOL_MINT, mint, lamports);
-    // Solde réel reçu (le quote n'est qu'une estimation)
-    let raw = 0n;
-    for (let i = 0; i < 5 && raw === 0n; i++) {
-      raw = await this.rpc.tokenBalanceRaw(this.owner, mint).catch(() => 0n);
-      if (raw === 0n) await sleep(1200);
+    const { sig, outRaw, via } = await this.swap(SOL_MINT, mint, lamports);
+    let raw = outRaw != null ? BigInt(outRaw) : 0n;
+    if (raw === 0n) {
+      for (let i = 0; i < 5 && raw === 0n; i++) {
+        raw = await this.tokenRaw(mint).catch(() => 0n);
+        if (raw === 0n) await sleep(1200);
+      }
     }
-    if (raw === 0n) raw = BigInt(quote.outAmount);
-    return { sig, tokenRaw: raw };
+    return { sig, tokenRaw: raw, via };
   }
 
   async sell(mint, pct) {
-    const held = await this.rpc.tokenBalanceRaw(this.owner, mint);
+    const held = await this.tokenRaw(mint);
     if (held === 0n) return { sig: null, solOut: 0, soldRaw: 0n };
     const amount = pct >= 100 ? held : (held * BigInt(Math.round(pct * 100))) / 10000n;
-    const { sig, quote } = await this.swap(mint, SOL_MINT, amount);
-    return { sig, solOut: Number(quote.outAmount) / LAMPORTS_PER_SOL, soldRaw: amount };
+    const { sig, outRaw, via } = await this.swap(mint, SOL_MINT, amount);
+    return { sig, solOut: Number(outRaw || 0) / LAMPORTS_PER_SOL, soldRaw: amount, via };
   }
 
   async withdraw(to, sol) {

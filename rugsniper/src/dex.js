@@ -90,24 +90,27 @@ const geckoMint = pool => {
 
 /** Adresses de tokens Solana récemment apparus (profils + boosts DexScreener, nouveaux pools Gecko). */
 export async function discoverTokens({ useGecko = true } = {}) {
+  const geckoOk = useGecko && !hostPause('gecko');
   const jobs = [
     getJSON(`${DS}/token-profiles/latest/v1`, { ttlMs: 8000 }),
     getJSON(`${DS}/token-boosts/latest/v1`, { ttlMs: 8000 }),
-    useGecko && !hostPause('gecko') ? getJSON(`${GT}/networks/solana/new_pools?page=1`, { ttlMs: 15000 }) : Promise.resolve(null),
+    geckoOk ? getJSON(`${GT}/networks/solana/new_pools?page=1`, { ttlMs: 15000 }) : Promise.resolve(null),
+    getJSON(`${DS}/token-boosts/top/v1`, { ttlMs: 30000 }),
+    geckoOk ? getJSON(`${GT}/networks/solana/trending_pools?page=1&duration=5m`, { ttlMs: 30000 }) : Promise.resolve(null),
   ];
-  const [profiles, boosts, gecko] = await Promise.allSettled(jobs);
+  const [profiles, boosts, gecko, topBoosts, trending] = await Promise.allSettled(jobs);
   const out = new Map(); // mint -> source
   const add = (mint, src) => { if (mint && !out.has(mint)) out.set(mint, src); };
 
-  for (const [res, src] of [[profiles, 'profil'], [boosts, 'boost']]) {
+  for (const [res, src] of [[profiles, 'profil'], [boosts, 'boost'], [topBoosts, 'top boost']]) {
     if (res.status === 'fulfilled' && Array.isArray(res.value)) {
       for (const p of res.value) if (p.chainId === 'solana') add(p.tokenAddress, src);
     }
   }
-  if (gecko.status === 'fulfilled' && gecko.value?.data) {
-    for (const pool of gecko.value.data) add(geckoMint(pool), 'nouveau pool');
+  for (const [res, src] of [[gecko, 'nouveau pool'], [trending, 'tendance']]) {
+    if (res.status === 'fulfilled' && res.value?.data) for (const pool of res.value.data) add(geckoMint(pool), src);
   }
-  const errors = [profiles, boosts, gecko].filter(r => r.status === 'rejected').map(r => r.reason?.message);
+  const errors = [profiles, boosts, gecko, topBoosts, trending].filter(r => r.status === 'rejected').map(r => r.reason?.message);
   return { tokens: out, errors: [...new Set(errors)] };
 }
 

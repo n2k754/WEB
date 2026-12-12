@@ -58,4 +58,56 @@ export function importSecret(text) {
 
 export const exportSecret = kp => bs58.encode(kp.secretKey);
 
-export function forgetWallet() { localStorage.removeItem(KEY); }
+export function forgetWallet() { localStorage.removeItem(KEY); forgetDevice(); }
+
+// ------------------------------------------------------------------ « Garder déverrouillé sur ce téléphone »
+// La clé du bot est rechiffrée avec une clé AES non exportable, conservée dans IndexedDB : le wallet se
+// déverrouille tout seul à l'ouverture (indispensable pour un bot 100 % automatique), mais une copie du
+// stockage seule ne permet pas de le déchiffrer.
+const DEV_KEY = 'rs.wallet.dev.v1';
+
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('rugsniper', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('keys');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function idbOp(mode, fn) {
+  const db = await idb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('keys', mode);
+    const req = fn(tx.objectStore('keys'));
+    tx.oncomplete = () => res(req?.result);
+    tx.onerror = () => rej(tx.error);
+  });
+}
+
+export async function rememberOnDevice(keypair) {
+  const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, keypair.secretKey));
+  await idbOp('readwrite', st => st.put(key, 'device'));
+  localStorage.setItem(DEV_KEY, JSON.stringify({ pubkey: keypair.publicKey.toBase58(), iv: b64(iv), ct: b64(ct) }));
+}
+
+export function isRemembered() {
+  try { const d = JSON.parse(localStorage.getItem(DEV_KEY) || 'null'); return !!d && d.pubkey === storedWallet()?.pubkey; } catch { return false; }
+}
+
+export async function autoUnlock() {
+  if (!isRemembered()) return null;
+  try {
+    const d = JSON.parse(localStorage.getItem(DEV_KEY));
+    const key = await idbOp('readonly', st => st.get('device'));
+    if (!key) return null;
+    const raw = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(d.iv) }, key, unb64(d.ct)));
+    return Keypair.fromSecretKey(raw);
+  } catch { return null; }
+}
+
+export async function forgetDevice() {
+  localStorage.removeItem(DEV_KEY);
+  try { await idbOp('readwrite', st => st.delete('device')); } catch { /* rien */ }
+}

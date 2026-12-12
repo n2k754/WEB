@@ -1,4 +1,5 @@
 // Analyse d'un token : filtres de marché + contrôles anti-rug on-chain + score 0-100.
+import { rugcheckVerdict } from './services.js';
 
 // Comptes de pools/bondings connus à exclure du calcul de concentration des holders.
 const POOL_AUTHORITIES = new Set([
@@ -123,3 +124,68 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const fmt = x => (Number.isFinite(x) ? x.toFixed(1) : '?');
 export const k = x => (x >= 1e6 ? (x / 1e6).toFixed(2) + 'M' : x >= 1e3 ? (x / 1e3).toFixed(1) + 'k' : Math.round(x) + '');
+
+/**
+ * Contrôle anti-rug avant achat, sans dépendre d'une seule source :
+ *  1. audit Jupiter (mint/freeze désactivés, % top holders, token suspect) — aucun RPC nécessaire ;
+ *  2. sinon contrôle on-chain via RPC ;
+ *  3. RugCheck en complément (et en secours si 1 et 2 sont indisponibles).
+ * `definitive` = rejet certain (on peut blacklister) ; sinon on réessaiera plus tard.
+ */
+export async function safetyCheck({ pair, s, rpc, tokenInfo, rugcheck }) {
+  const mint = pair.baseToken.address;
+  const out = { pass: true, definitive: false, fails: [], reasons: [], decimals: null, sources: [] };
+  const [jup, rug] = await Promise.allSettled([
+    tokenInfo(mint),
+    s.useRugcheck ? rugcheck(mint) : Promise.resolve(null),
+  ]);
+
+  let authorityChecked = false;
+  if (jup.status === 'fulfilled') {
+    const { audit, decimals } = jup.value;
+    out.decimals = decimals ?? null;
+    out.sources.push('Jupiter');
+    if (audit.isSus) out.fails.push('Jupiter : token suspect');
+    if (s.requireMintRevoked && audit.mintAuthorityDisabled === false) out.fails.push('mint authority active');
+    if (s.requireFreezeRevoked && audit.freezeAuthorityDisabled === false) out.fails.push('freeze authority active');
+    if (audit.mintAuthorityDisabled != null && audit.freezeAuthorityDisabled != null) authorityChecked = true;
+    const top = Number(audit.topHoldersPercentage);
+    // Sur une courbe pump.fun, la courbe elle-même peut être comptée : seuil plus large.
+    const max = isPumpCurve(pair) ? Math.max(s.top10MaxPct, 60) : s.top10MaxPct;
+    if (Number.isFinite(top)) (top <= max ? out.reasons : out.fails).push(`top holders ${top.toFixed(1)}%`);
+    if (audit.mintAuthorityDisabled) out.reasons.push('mint révoqué');
+    if (audit.freezeAuthorityDisabled) out.reasons.push('freeze révoqué');
+  }
+
+  if (!authorityChecked && rpc) {
+    const oc = await onchainCheck(rpc, pair, { ...s, rejectIfCheckFails: false });
+    if (!oc.reasons.some(r => r.startsWith('vérif on-chain impossible'))) {
+      authorityChecked = true;
+      out.sources.push('RPC');
+      out.decimals ??= oc.decimals;
+      out.fails.push(...oc.fails);
+      out.reasons.push(...oc.reasons);
+    }
+  }
+
+  if (rug.status === 'fulfilled' && rug.value) {
+    const v = rugcheckVerdict(rug.value, s);
+    out.sources.push('RugCheck');
+    out.reasons.push(v.label);
+    out.fails.push(...v.fails);
+    out.rugcheck = v;
+    // RugCheck signale lui-même mint/freeze actifs : il suffit comme contrôle des autorités en secours.
+    if (!authorityChecked && s.rugcheckRejectCritical) authorityChecked = true;
+  } else if (s.useRugcheck && s.rugcheckRequired) {
+    out.fails.push('RugCheck indisponible');
+  }
+
+  if (out.fails.length) {
+    out.pass = false;
+    out.definitive = !out.fails.every(f => /indisponible|impossible/.test(f));
+  } else if (!authorityChecked && s.rejectIfCheckFails) {
+    out.pass = false;
+    out.fails.push('aucune source anti-rug disponible');
+  }
+  return out;
+}

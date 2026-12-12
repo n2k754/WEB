@@ -4,6 +4,8 @@ export const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 
 export const DEFAULTS = {
   // --- Mode ---
+  settingsVersion: 2,
+  autoStart: true,            // le bot démarre tout seul à l'ouverture de l'app
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
   signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
   phantomAddress: '',         // ton adresse Phantom (destination des retraits, suivi du solde)
@@ -29,17 +31,17 @@ export const DEFAULTS = {
 
   // --- Filtres d'entrée (marché) ---
   ageMinMin: 1,
-  ageMaxMin: 45,
+  ageMaxMin: 60,
   mcapMin: 8_000,
   mcapMax: 250_000,
   liqMin: 6_000,              // ignoré pour les courbes pump.fun (pas de LP retirable)
-  vol5mMin: 3_000,
-  buys5mMin: 20,
+  vol5mMin: 2_000,
+  buys5mMin: 15,
   buySellRatioMin: 1.15,
   change5mMin: -5,
   change5mMax: 150,
   requireSocials: false,
-  minScore: 60,
+  minScore: 55,
 
   // --- Filtres anti-rug (on-chain) ---
   requireMintRevoked: true,
@@ -69,12 +71,21 @@ export const DEFAULTS = {
 
 const KEY = 'rs.settings.v1';
 
+// Anciennes valeurs par défaut remplacées : migrées seulement si l'utilisateur ne les avait pas changées.
+const MIGRATIONS = {
+  2: { ageMaxMin: [45, 60], vol5mMin: [3000, 2000], buys5mMin: [20, 15], minScore: [60, 55] },
+};
+
 export function loadSettings() {
-  try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
-  } catch {
-    return { ...DEFAULTS };
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { saved = {}; }
+  const s = { ...DEFAULTS, ...saved };
+  const from = Number(saved.settingsVersion) || 1;
+  for (let v = from + 1; v <= DEFAULTS.settingsVersion; v++) {
+    for (const [k, [oldV, newV]] of Object.entries(MIGRATIONS[v] || {})) if (s[k] === oldV) s[k] = newV;
   }
+  s.settingsVersion = DEFAULTS.settingsVersion;
+  return s;
 }
 
 export function saveSettings(s) {
@@ -83,11 +94,14 @@ export function saveSettings(s) {
 
 // Description des champs pour générer le formulaire de réglages.
 export const FIELDS = [
+  ['Automatisation', [
+    ['autoStart', 'Démarrer le bot automatiquement à l’ouverture', 'bool'],
+    ['jupiterApiKey', 'Clé API Jupiter (optionnelle, portal.jup.ag)', 'text'],
+  ]],
   ['Réseau', [
     ['phantomAddress', 'Ton adresse Phantom', 'text'],
     ['rpcUrl', 'RPC Solana (Helius/QuickNode conseillé)', 'text'],
-    ['jupiterBase', 'API Jupiter', 'text'],
-    ['jupiterApiKey', 'Clé API Jupiter (optionnel)', 'text'],
+    ['jupiterBase', 'API Jupiter de secours (v1)', 'text'],
     ['useGecko', 'Source « nouveaux pools » GeckoTerminal', 'bool'],
     ['scanSec', 'Scan toutes les (s)', 'num'],
     ['pollSec', 'Suivi positions toutes les (s)', 'num'],
