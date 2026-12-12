@@ -146,3 +146,22 @@ b.row { gap: 8px; }
 .ios-share { display: inline-block; border: 1px solid var(--muted); border-radius: 5px; padding: 0 5px; font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .mascot *, .cx-tile { animation: none !important; } }
 #connect[hidden], [hidden] { display: none !important; }
+
+/* Marché */
+.rep { font-size: 11px; color: var(--muted); background: #132a1e; border-radius: 6px; padding: 0 5px; margin-left: 4px; }
+.mk-tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -14px 8px; padding: 0 14px; }
+.mk-tabs::-webkit-scrollbar { display: none; }
+.mk-tabs button { flex: none; border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 99px; padding: 8px 14px; font: 600 14px system-ui, sans-serif; }
+.mk-tabs button.on { background: var(--accent); color: #052e16; border-color: var(--accent); }
+.mk-ctrl { flex-wrap: wrap; margin-bottom: 8px; }
+.mk-ctrl input[type=search] { flex: 1 1 100%; font-size: 16px; }
+.mk-ctrl select { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 9px; padding: 7px 8px; font-size: 14px; }
+.mk-row { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 10px; padding: 10px; border: 1px solid var(--line); background: var(--card); border-radius: 12px; margin-bottom: 6px; cursor: pointer; transition: background .6s; }
+.mk-row.up { background: rgba(34,197,94,.14); } .mk-row.down { background: rgba(239,68,68,.12); }
+.mk-img { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; background: #132a1e; }
+.mk-img.ph { display: grid; place-items: center; font-weight: 800; color: var(--muted); font-size: 13px; }
+.mk-l1 { display: flex; align-items: center; gap: 6px; } .mk-l1 b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mk-price { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mk-price sub { font-size: 9px; }
+.mk-l2 { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.mk-l3 { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

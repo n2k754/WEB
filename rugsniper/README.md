@@ -40,6 +40,20 @@ Au lancement, l’app teste réellement chaque service et affiche le résultat :
 
 Sur l’onglet Bot, touche une tuile de service pour voir uniquement ses actions.
 
+## Onglet Marché (memecoins en direct)
+
+- **Nouveaux** : nouveaux pools Solana (GeckoTerminal) + nouveaux profils DexScreener
+- **Tendance** : pools tendance GeckoTerminal + tokens les plus boostés DexScreener
+- **Boostés** : derniers boosts et top boosts DexScreener
+- **Vus par le bot** : tous les tokens analysés par le bot, avec leur score et les raisons
+- **Recherche** : n’importe quel token Solana par nom, symbole ou adresse
+
+Les prix se rafraîchissent toutes les 12 s (la ligne clignote vert/rouge). Touche un token pour son graphique,
+son rapport RugCheck et un bouton **Acheter** : ensuite le bot gère la sortie (TP, stop loss, trailing, anti-rug).
+
+Les requêtes sont espacées (DexScreener ≤ 60/min, GeckoTerminal ≤ 15/min) et une source qui refuse est mise
+en pause automatiquement (15 s, 30 s, 60 s…) sans jamais bloquer le suivi des prix des positions ouvertes.
+
 ## Pourquoi pas directement Phantom ou TradingView ?
 
 - **Phantom** demande une validation manuelle pour *chaque* transaction. Deux choix dans l’onglet Wallet : **« Mon Phantom »** (ouvre RugSniper dans le navigateur intégré de Phantom ; le bot prépare les trades et tu les valides) ou **« Wallet bot »** (100 % automatique, recommandé pour sniper). Tu l’alimentes et tu le vides depuis Phantom, et tu peux **l’importer dans Phantom** (*Ajouter un compte → Importer une clé privée*) pour y voir les trades du bot.

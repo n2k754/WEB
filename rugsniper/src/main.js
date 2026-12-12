@@ -6,6 +6,7 @@ import { Rpc, LiveTrader, keypairSigner, phantomSigner, fundFromPhantom } from '
 import { phantomProvider, connectPhantom, openInPhantomLink, tradingViewWidget, dexChartEmbed } from './services.js';
 import { runConnectScreen, renderStrip, svcChip, status as svcStatus, SERVICES, short } from './connect.js';
 import * as W from './wallet.js';
+import { initMarket } from './market.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -25,9 +26,13 @@ const LOGS_KEY = 'rs.logs.v1';
 try { logs = JSON.parse(localStorage.getItem(LOGS_KEY) || '[]'); } catch { logs = []; }
 const persistLogs = () => { try { localStorage.setItem(LOGS_KEY, JSON.stringify(logs.slice(0, 300))); } catch { /* plein */ } };
 
+// Messages répétés (même texte aux chiffres près, même service) : on met à jour la ligne au lieu d'en empiler.
+const logKey = e => `${e.svc}|${e.level}|${String(e.msg).replace(/[\d.,]+/g, '#')}`;
 function addLog(e) {
-  logs.unshift(e);
-  logs = logs.slice(0, 300);
+  const key = logKey(e);
+  const i = logs.findIndex(l => e.t - l.t < 180000 && logKey(l) === key);
+  if (i !== -1) e.n = (logs[i].n || 1) + 1;
+  logs = [e, ...logs.filter((_, j) => j !== i)].slice(0, 300);
   persistLogs();
   renderLog();
 }
@@ -42,6 +47,9 @@ function currentSigner() {
 }
 
 function buildEngine() {
+  // Un seul moteur à la fois : l'ancien est arrêté proprement et l'état « actif » est conservé.
+  const wasRunning = engine?.running;
+  engine?.dispose();
   engine = new Engine({
     settings, signer: currentSigner(),
     onUpdate: render,
@@ -55,6 +63,7 @@ function buildEngine() {
       }
     },
   });
+  if (wasRunning) engine.start().catch(e => toast(e.message));
   render();
 }
 
@@ -105,7 +114,7 @@ function render() {
   const ls = engine.lastScan;
   $('#status').textContent = engine.running
     ? `Actif · ${ls ? `dernier scan ${time(ls.t)} · ${ls.watching} tokens surveillés` : 'premier scan…'}`
-    : 'Arrêté';
+    : engine.monitoring ? 'Arrêté (pas de nouveaux achats) · positions toujours surveillées' : 'Arrêté';
 
   const open = engine.positions;
   $('#posCount').textContent = open.length ? `(${open.length}/${settings.maxPositions})` : '';
@@ -128,11 +137,12 @@ function renderLog() {
   renderStrip($('#strip'), logs, logFilter);
   const list = logFilter ? logs.filter(l => l.svc === logFilter) : logs;
   $('#logTitle').textContent = logFilter ? `Actions ${SERVICES[logFilter].name}` : 'Toutes les actions';
-  $('#log').innerHTML = list.slice(0, 100).map(l => `<div class="lg ${l.level}">${svcChip(l.svc)}<span class="lt">${time(l.t)}</span><span>${esc(l.msg)}</span></div>`).join('')
+  $('#log').innerHTML = list.slice(0, 100).map(l => `<div class="lg ${l.level}">${svcChip(l.svc)}<span class="lt">${time(l.t)}</span><span>${esc(l.msg)}${l.n > 1 ? ` <span class="rep">×${l.n}</span>` : ''}</span></div>`).join('')
     || `<p class="muted small">Aucune action ${logFilter ? SERVICES[logFilter].name : ''} pour l’instant.</p>`;
 }
 
 function renderRadar() {
+  if (!$('#radar')) return;
   const r = engine.radar;
   $('#radarInfo').textContent = r.length
     ? `${r.length} tokens analysés récemment (DexScreener${settings.useGecko ? ' + GeckoTerminal' : ''}). Seuil d’achat : score ≥ ${settings.minScore} + contrôles anti-rug${settings.useRugcheck ? ' + RugCheck' : ''}.`
@@ -432,6 +442,7 @@ function toast(msg) {
 function switchTab(name) {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + name));
+  if (name === 'market') market.show(); else market.hide();
   if (name === 'wallet') renderWallet();
   if (name === 'settings') renderSettings();
   window.scrollTo(0, 0);
@@ -491,6 +502,11 @@ function startConnect() {
     onConnectPhantom: doConnectPhantom,
   }).then(() => { if (!engine?.running) buildEngine(); renderLog(); });
 }
+
+const market = initMarket({
+  $, getEngine: () => engine, getSettings: () => settings, toast, addLog,
+  dialog: (title, html) => alertDlg(title, html),
+});
 
 buildEngine();
 renderLog();

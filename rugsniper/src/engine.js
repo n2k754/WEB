@@ -36,7 +36,18 @@ export class Engine {
     this.busy = new Set();
     this.balance = null;
     this.lastScan = null;
+    this.alive = true;
+    this.timers = {};
     this.makeTrader();
+    this.ensureMonitor(); // reprend la surveillance des positions ouvertes (ex. après rechargement)
+  }
+
+  /** Arrête définitivement ce moteur (remplacé par un nouveau). */
+  dispose() {
+    this.alive = false;
+    this.running = false;
+    Object.values(this.timers).forEach(clearTimeout);
+    this.timers = {};
   }
 
   makeTrader() {
@@ -68,28 +79,38 @@ export class Engine {
     if (this.state.day !== today()) { this.state.day = today(); this.state.dayPnl = 0; }
     this.running = true;
     this.log(`Bot démarré (${this.s.mode === 'live' ? 'RÉEL' : 'simulation'})`, 'ok');
-    this.loop('scan', () => this.scan(), this.s.scanSec * 1000);
-    this.loop('monitor', () => this.monitor(), this.s.pollSec * 1000);
+    this.loop('scan', () => this.scan(), Math.max(5, Number(this.s.scanSec) || 10) * 1000, () => this.running);
+    this.ensureMonitor();
     await this.refreshBalance();
   }
 
+  /** Stoppe les nouveaux achats. Les positions ouvertes restent surveillées et vendues selon les règles. */
   stop(reason = 'arrêt manuel') {
     if (!this.running) return;
     this.running = false;
-    clearTimeout(this.timers?.scan); clearTimeout(this.timers?.monitor);
-    this.log(`Bot arrêté : ${reason}`, 'warn');
+    clearTimeout(this.timers.scan); delete this.timers.scan;
+    this.log(`Bot arrêté : ${reason}${this.positions.length ? ' — les positions ouvertes restent surveillées' : ''}`, 'warn');
     this.onUpdate();
   }
 
-  loop(name, fn, every) {
-    this.timers ||= {};
+  /** Surveillance des positions : tourne tant qu'il y a des positions, que le bot soit actif ou non. */
+  ensureMonitor() {
+    if (this.timers.monitor || !this.trader || !this.positions.length) return;
+    this.loop('monitor', () => this.monitor(), Math.max(2, Number(this.s.pollSec) || 3) * 1000, () => this.positions.length > 0);
+  }
+
+  get monitoring() { return !!this.timers.monitor; }
+
+  loop(name, fn, every, keepGoing) {
+    if (this.timers[name]) return; // jamais deux boucles du même nom
     const tick = async () => {
-      if (!this.running) return;
-      try { await fn(); } catch (e) { this.log(`${name} : ${e.message}`, 'err'); }
-      if (this.running) this.timers[name] = setTimeout(tick, every);
+      if (!this.alive || !keepGoing()) { delete this.timers[name]; return; }
+      try { await fn(); } catch (e) { this.log(`${name === 'scan' ? 'Scan' : 'Suivi'} : ${e.message}`, 'err', 'dex'); }
+      if (this.alive && keepGoing()) this.timers[name] = setTimeout(tick, every);
+      else delete this.timers[name];
       this.onUpdate();
     };
-    tick();
+    this.timers[name] = setTimeout(tick, 0);
   }
 
   async refreshBalance() {
@@ -101,7 +122,7 @@ export class Engine {
   async scan() {
     const s = this.s;
     const { tokens, errors } = await discoverTokens({ useGecko: s.useGecko });
-    errors.forEach(e => this.log(`source : ${e}`, 'warn', 'dex'));
+    errors.forEach(e => this.log(`Source indisponible — ${e}`, 'warn', 'dex'));
     const now = Date.now();
     for (const [mint, src] of tokens) {
       if (!this.watch.has(mint) && !this.blacklist.has(mint)) this.watch.set(mint, { src, firstSeen: now, nextCheck: 0 });
@@ -129,7 +150,7 @@ export class Engine {
       else w.nextCheck = now + 20_000; // ré-analyse plus tard (volume/âge évoluent)
     }
 
-    this.log(`Scan : ${tokens.size} tokens découverts, ${due.length} analysés, ${passed} passent les filtres, ${candidates.length} candidats`, 'info', 'dex');
+    this.log(`Scan : ${tokens.size} tokens découverts, ${due.length} analysés, ${passed} passent les filtres, ${candidates.length} candidat${candidates.length > 1 ? 's' : ''}`, 'info', 'dex');
     candidates.sort((a, b) => b.m.score - a.m.score);
     for (const c of candidates) {
       if (!this.running) break;
@@ -170,32 +191,52 @@ export class Engine {
     this.balance = bal;
     if (bal - s.reserveSol < s.tradeSol) { this.log(`Fonds insuffisants (${bal.toFixed(3)} SOL) — alimente le wallet depuis Phantom`, 'warn', 'phantom'); return; }
 
-    const price = priceInSol(pair, solUsdPrice);
-    if (!(price > 0)) return;
-    this.busy.add(mint);
     this.log(`→ Achat ${sym} score ${m.score} (${[...m.reasons, ...oc.reasons].join(' · ')})`, 'ok');
-    if (this.signer?.kind === 'phantom') this.log(`Valide l’achat de ${sym} dans Phantom…`, 'warn', 'phantom');
+    await this.openPosition(pair, priceInSol(pair, solUsdPrice), oc.decimals);
+  }
+
+  /** Achat manuel depuis l'onglet Marché (mêmes sorties automatiques ensuite). */
+  async manualBuy(pair, sol = this.s.tradeSol) {
+    if (!this.trader) throw new Error(this.s.mode === 'live' ? 'Déverrouille le wallet (onglet Wallet)' : 'Simulation indisponible');
+    const mint = pair.baseToken.address;
+    if (this.positions.some(p => p.mint === mint) || this.busy.has(mint)) throw new Error('Position déjà ouverte sur ce token');
+    const bal = await this.trader.balance();
+    if (bal - this.s.reserveSol < sol) throw new Error(`Fonds insuffisants (${bal.toFixed(3)} SOL)`);
+    this.log(`→ Achat manuel ${pair.baseToken.symbol} : ${sol} SOL`, 'ok');
+    const ok = await this.openPosition(pair, priceInSol(pair, await solUsd()), null, sol);
+    if (!ok) throw new Error('Achat échoué (voir les actions)');
+  }
+
+  async openPosition(pair, price, decimals, sol = this.s.tradeSol) {
+    const s = this.s;
+    const mint = pair.baseToken.address;
+    const sym = pair.baseToken.symbol;
+    if (!(price > 0) || this.busy.has(mint)) return false;
+    this.busy.add(mint);
+    if (this.signer?.kind === 'phantom' && s.mode === 'live') this.log(`Valide l’achat de ${sym} dans Phantom…`, 'warn', 'phantom');
     try {
-      const r = await this.trader.buy(mint, s.tradeSol, price);
-      let decimals = oc.decimals;
+      const r = await this.trader.buy(mint, sol, price);
       if (s.mode === 'live' && decimals == null) decimals = (await this.rpc.call('getAccountInfo', [mint, { encoding: 'jsonParsed' }]))?.value?.data?.parsed?.info?.decimals ?? 6;
       const units = s.mode === 'live' ? Number(r.tokenRaw) / 10 ** decimals : r.tokenRaw;
-      const entryPrice = s.tradeSol / units; // inclut slippage et frais réels
+      const entryPrice = sol / units; // inclut slippage et frais réels
       const pos = {
         id: Date.now().toString(36), mode: s.mode, open: true, mint, sym,
         name: pair.baseToken.name, url: pair.url, pairAddress: pair.pairAddress, dexId: pair.dexId,
-        decimals, units, solIn: s.tradeSol, solOut: 0, entryPrice, peakPrice: entryPrice,
+        decimals, units, solIn: sol, solOut: 0, entryPrice, peakPrice: entryPrice,
         lastPrice: price, entryLiq: pair.liquidity?.usd || null, openedAt: Date.now(), tp1Done: false,
         buySig: r.sig, sells: [],
       };
       this.state.positions.push(pos);
       this.blacklist.add(mint); this.watch.delete(mint);
       this.save();
+      this.ensureMonitor();
       this.onTrade({ side: 'buy', pos });
-      this.log(`✓ Acheté ${sym} : ${s.tradeSol} SOL (${r.sig.slice(0, 10)}…)`, 'ok', s.mode === 'live' ? (this.signer.kind === 'phantom' ? 'phantom' : 'bot') : 'bot');
+      this.log(`✓ Acheté ${sym} : ${sol} SOL (${r.sig.slice(0, 10)}…)`, 'ok', s.mode === 'live' && this.signer?.kind === 'phantom' ? 'phantom' : 'bot');
       this.log(`Graphique ${sym} prêt (touche la position)`, 'info', 'tv');
+      return true;
     } catch (e) {
       this.log(`Achat ${sym} échoué : ${e.message}`, 'err');
+      return false;
     } finally {
       this.busy.delete(mint);
       this.refreshBalance();
@@ -226,6 +267,7 @@ export class Engine {
   }
 
   async exit(pos, d, price) {
+    if (this.busy.has(pos.mint)) return;
     this.busy.add(pos.mint);
     this.log(`← Vente ${d.pct}% ${pos.sym} : ${d.reason}`, d.urgent ? 'err' : 'info', d.urgent && /RUG/.test(d.reason) ? 'rug' : 'bot');
     if (this.signer?.kind === 'phantom' && this.s.mode === 'live') this.log(`Valide la vente de ${pos.sym} dans Phantom…`, 'warn', 'phantom');
