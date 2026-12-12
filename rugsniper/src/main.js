@@ -115,6 +115,7 @@ function render() {
   $('#status').textContent = engine.running
     ? `Actif · ${ls ? `dernier scan ${time(ls.t)} · ${ls.watching} tokens surveillés` : 'premier scan…'}`
     : engine.monitoring ? 'Arrêté (pas de nouveaux achats) · positions toujours surveillées' : 'Arrêté';
+  $('#status').textContent += ` · v${__APP_VERSION__}`;
 
   const open = engine.positions;
   $('#posCount').textContent = open.length ? `(${open.length}/${settings.maxPositions})` : '';
