@@ -30,7 +30,10 @@ L’idée « sniper les rugs » : entrer tôt sur les tokens qui ont du flux ach
   Secours : RPC des réglages, puis RPC publics, puis ancienne API Jupiter.
 - Une source anti-rug indisponible ne bloque plus le token définitivement : il est réessayé plus tard.
 - Bandeau « Nouvelle version disponible » **uniquement** quand une version plus récente est réellement servie (version, page et code vérifiés) ; jamais pour une ancienne copie en cache.
-- **Mode sniper** : scan toutes les 6 s, tokens de 0 à 30 min, re-analyse toutes les 8 s pour les tokens de moins de 10 min, priorité aux plus frais.
+- **Multi-blockchains** : le bot analyse en même temps Solana, Base, BNB Chain, Ethereum, Arbitrum, Polygon, Avalanche et Optimism (Réglages → *Blockchains analysées*). Anti-rug EVM via GoPlus (honeypot, taxes, code fermé, propriétaire caché…). **Le trading réel reste limité à Solana** ; les autres chaînes se tradent en simulation.
+- **Plusieurs positions en parallèle** (8 par défaut) : analyses, achats et ventes partent en même temps, avec réservation du solde pour ne jamais dépasser le maximum.
+- **Dashboard néon** (inspiré d'une vidéo) : streak, carte de liquidité en bulles, courbe d'equity, order flow, analytics, log d'exécution.
+- **Mode sniper** : scan toutes les 4 s, tokens de 0 à 30 min, re-analyse toutes les 8 s pour les tokens de moins de 10 min, priorité aux plus frais.
 - Réglages → *Le bot décide des prix* : désactive-le pour revenir aux seuils fixes (TP/SL) de la section *Sorties fixes*.
 
 ## Démarrer
@@ -94,6 +97,9 @@ npm run build     # génère ../docs (servi par GitHub Pages)
 | `src/dex.js` | DexScreener + GeckoTerminal |
 | `src/risk.js` | filtres d’entrée, score, contrôles on-chain, décisions de sortie |
 | `src/trader.js` | RPC Solana, Jupiter, trader réel / simulé |
-| `src/engine.js` | boucle scan → achat → suivi → vente |
+| `src/engine.js` | boucle scan → achat → suivi → vente (parallèle, multi-chaînes) |
+| `src/evm.js` | anti-rug des chaînes EVM (GoPlus) |
+| `src/plan.js` | cible / stop / trailing décidés par le bot |
+| `src/cockpit.js` | panneaux du dashboard |
 | `src/wallet.js` | wallet chiffré par PIN |
 | `src/main.js` | interface |

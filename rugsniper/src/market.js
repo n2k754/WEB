@@ -148,7 +148,7 @@ export function initMarket({ $, getEngine, getSettings, toast, dialog, addLog })
     const mint = p.baseToken.address;
     const html = `
       <div class="small muted" style="word-break:break-all">${esc(p.baseToken.name)} · ${esc(mint)}</div>
-      <iframe class="chart" src="${esc(dexChartEmbed(p.pairAddress))}" title="Graphique" loading="lazy"></iframe>
+      <iframe class="chart" src="${esc(dexChartEmbed(p.pairAddress, p.chainId))}" title="Graphique" loading="lazy"></iframe>
       <div class="row between small"><span>Score bot <b>${mc.score}</b>/100</span><span class="${mc.pass ? 'pos' : 'neg'}">${mc.pass ? 'passe les filtres' : 'hors filtres'}</span></div>
       <div class="tags">${mc.reasons.map(x => `<span class="tag ok">${esc(x)}</span>`).join('')}${mc.fails.map(x => `<span class="tag ko">${esc(x)}</span>`).join('')}</div>
       <div id="tkRug" class="small muted" style="margin-top:8px">RugCheck : analyse…</div>
@@ -158,7 +158,7 @@ export function initMarket({ $, getEngine, getSettings, toast, dialog, addLog })
       </div>
       <p class="small muted">Après l’achat, le bot gère la sortie automatiquement (TP, stop loss, trailing, anti-rug).</p>
       <div class="row"><a class="btn small" href="${esc(p.url)}" target="_blank" rel="noopener">DexScreener ↗</a>
-        <a class="btn small" href="https://rugcheck.xyz/tokens/${esc(mint)}" target="_blank" rel="noopener">RugCheck ↗</a></div>`;
+        ${p.chainId && p.chainId !== 'solana' ? '' : `<a class="btn small" href="https://rugcheck.xyz/tokens/${esc(mint)}" target="_blank" rel="noopener">RugCheck ↗</a>`}</div>`;
     const done = dialog(`${p.baseToken.symbol} · ${usd(p.priceUsd).replace(/<\/?sub>/g, '')}`, html);
     document.getElementById('tkBuy').onclick = async () => {
       const amt = parseFloat(String(document.getElementById('tkAmt').value).replace(',', '.'));
@@ -172,6 +172,11 @@ export function initMarket({ $, getEngine, getSettings, toast, dialog, addLog })
       } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = 'Réessayer'; }
     };
     addLog({ t: Date.now(), svc: 'tv', level: 'info', msg: `Graphique ${p.baseToken.symbol} ouvert` });
+    if (p.chainId && p.chainId !== 'solana') {
+      const el = document.getElementById('tkRug');
+      if (el) el.textContent = `Chaîne ${p.chainId} : anti-rug GoPlus appliqué par le bot au moment de l’achat (simulation seulement).`;
+      return done;
+    }
     try {
       const v = rugcheckVerdict(await rugcheckSummary(mint), s);
       const el = document.getElementById('tkRug');

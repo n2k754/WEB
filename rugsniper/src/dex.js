@@ -1,7 +1,7 @@
 // Données marché : API publique DexScreener (+ GeckoTerminal pour les nouveaux pools et les tendances).
 // Toutes les requêtes passent par une couche commune : cache court, requêtes identiques mutualisées,
 // cadence maximale par hôte et pause automatique (backoff) quand un hôte refuse ou limite.
-import { SOL_MINT, USDC_MINT } from './config.js';
+import { SOL_MINT, USDC_MINT, CHAINS } from './config.js';
 
 const DS = 'https://api.dexscreener.com';
 const GT = 'https://api.geckoterminal.com/api/v2';
@@ -25,6 +25,27 @@ const cache = new Map();    // url -> { t, v }
 const inflight = new Map(); // url -> Promise
 
 export class SourceError extends Error {}
+
+// ------------------------------------------------------------------ blockchains
+let enabled = new Set(CHAINS.map(c => c.id));
+const chainByAddr = new Map(); // adresse du token -> chaîne (rempli par la découverte, les recherches et les positions)
+export function configureChains(s) {
+  const on = CHAINS.filter(c => s[`chain_${c.id}`] !== false).map(c => c.id);
+  enabled = new Set(on.length ? on : ['solana']);
+}
+export const enabledChains = () => [...enabled];
+export const chainOf = addr => chainByAddr.get(addr) || 'solana';
+export function rememberChain(addr, chain) {
+  if (!addr || !chain) return;
+  chainByAddr.set(addr, chain);
+  if (chainByAddr.size > 4000) chainByAddr.delete(chainByAddr.keys().next().value);
+}
+const QUOTE_SYMBOLS = new Set(['WETH', 'ETH', 'WBNB', 'BNB', 'USDC', 'USDT', 'DAI', 'WAVAX', 'AVAX', 'WMATIC', 'WPOL', 'POL', 'MATIC', 'USDBC', 'USDC.E', 'WSOL', 'SOL']);
+/** Cotation acceptée : SOL/USDC sur Solana, monnaie native ou stable ailleurs. */
+const quoteOk = p => (p.chainId === 'solana'
+  ? [SOL_MINT, USDC_MINT].includes(p.quoteToken?.address)
+  : QUOTE_SYMBOLS.has(String(p.quoteToken?.symbol || '').toUpperCase()) && !QUOTE_SYMBOLS.has(String(p.baseToken?.symbol || '').toUpperCase()));
+const normAddr = (chain, a) => (chain === 'solana' ? a : String(a).toLowerCase());
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -84,55 +105,91 @@ async function getJSON(url, { ttlMs = 5000, timeoutMs = 9000 } = {}) {
   try { return await p; } finally { inflight.delete(url); }
 }
 
-const geckoMint = pool => {
+const geckoToken = pool => {
   const id = pool.relationships?.base_token?.data?.id || '';
-  const m = id.startsWith('solana_') ? id.slice(7) : null;
-  return m && m !== SOL_MINT && m !== USDC_MINT ? m : null;
+  for (const c of CHAINS) {
+    if (!id.startsWith(c.gecko + '_')) continue;
+    const mint = id.slice(c.gecko.length + 1);
+    if (c.id === 'solana' && (mint === SOL_MINT || mint === USDC_MINT)) return null;
+    return mint ? { mint, chain: c.id } : null;
+  }
+  return null;
 };
+const geckoMint = pool => geckoToken(pool)?.mint ?? null;
 
-/** Adresses de tokens Solana récemment apparus (profils + boosts DexScreener, nouveaux pools Gecko). */
+let geckoRot = 0;
+/** Une chaîne par appel (limite GeckoTerminal) : Solana revient 1 fois sur 2, les autres tournent. */
+function geckoTurn() {
+  const others = [...enabled].filter(c => c !== 'solana');
+  const seq = enabled.has('solana') ? others.flatMap(c => ['solana', c]) : others;
+  const turn = geckoRot++;
+  const list = seq.length ? seq : ['solana'];
+  return { chain: list[turn % list.length], trending: turn % 4 === 0 };
+}
+
+/** Tokens récemment apparus sur toutes les chaînes actives (profils + boosts DexScreener, nouveaux pools Gecko). Map adresse -> { src, chain }. */
 export async function discoverTokens({ useGecko = true } = {}) {
   const geckoOk = useGecko && !hostPause('gecko');
+  const turn = geckoTurn();
+  const net = CHAINS.find(c => c.id === turn.chain)?.gecko || 'solana';
   const jobs = [
     getJSON(`${DS}/token-profiles/latest/v1`, { ttlMs: 8000 }),
     getJSON(`${DS}/token-boosts/latest/v1`, { ttlMs: 8000 }),
-    geckoOk ? getJSON(`${GT}/networks/solana/new_pools?page=1`, { ttlMs: 15000 }) : Promise.resolve(null),
+    geckoOk ? getJSON(`${GT}/networks/${net}/new_pools?page=1`, { ttlMs: 15000 }) : Promise.resolve(null),
     getJSON(`${DS}/token-boosts/top/v1`, { ttlMs: 30000 }),
-    geckoOk ? getJSON(`${GT}/networks/solana/trending_pools?page=1&duration=5m`, { ttlMs: 30000 }) : Promise.resolve(null),
+    geckoOk && turn.trending ? getJSON(`${GT}/networks/${net}/trending_pools?page=1&duration=5m`, { ttlMs: 30000 }) : Promise.resolve(null),
   ];
   const [profiles, boosts, gecko, topBoosts, trending] = await Promise.allSettled(jobs);
-  const out = new Map(); // mint -> source
-  const add = (mint, src) => { if (mint && !out.has(mint)) out.set(mint, src); };
+  const out = new Map(); // adresse -> { src, chain }
+  const add = (mint, src, chain) => {
+    if (!mint || !enabled.has(chain) || out.has(mint)) return;
+    out.set(mint, { src, chain });
+    rememberChain(mint, chain);
+  };
 
   for (const [res, src] of [[profiles, 'profil'], [boosts, 'boost'], [topBoosts, 'top boost']]) {
     if (res.status === 'fulfilled' && Array.isArray(res.value)) {
-      for (const p of res.value) if (p.chainId === 'solana') add(p.tokenAddress, src);
+      for (const p of res.value) add(p.tokenAddress, src, p.chainId);
     }
   }
   for (const [res, src] of [[gecko, 'nouveau pool'], [trending, 'tendance']]) {
-    if (res.status === 'fulfilled' && res.value?.data) for (const pool of res.value.data) add(geckoMint(pool), src);
+    if (res.status === 'fulfilled' && res.value?.data) for (const pool of res.value.data) { const g = geckoToken(pool); if (g) add(g.mint, src, g.chain); }
   }
   // « en pause » = conséquence d'un refus déjà signalé : inutile de le répéter.
   const errors = [profiles, boosts, gecko, topBoosts, trending].filter(r => r.status === 'rejected').map(r => r.reason?.message).filter(m => !/en pause/.test(m || ''));
   return { tokens: out, errors: [...new Set(errors)] };
 }
 
-/** Paires DexScreener pour jusqu'à 30 tokens par appel. Retourne Map mint -> meilleure paire. */
+/** Paires DexScreener (30 tokens par appel, une requête par chaîne, en parallèle). Retourne Map adresse -> meilleure paire. */
 export async function fetchPairs(mints, { ttlMs = 2000 } = {}) {
   const result = new Map();
-  const list = [...new Set(mints)];
-  for (let i = 0; i < list.length; i += 30) {
-    const chunk = list.slice(i, i + 30);
-    const pairs = await getJSON(`${DS}/tokens/v1/solana/${chunk.join(',')}`, { ttlMs });
-    if (!Array.isArray(pairs)) continue;
-    for (const p of pairs) {
-      const mint = p.baseToken?.address;
-      if (!chunk.includes(mint)) continue;
-      if (![SOL_MINT, USDC_MINT].includes(p.quoteToken?.address)) continue;
-      const prev = result.get(mint);
-      if (!prev || pairRank(p) > pairRank(prev)) result.set(mint, p);
+  const byChain = new Map();
+  for (const a of new Set(mints)) {
+    const c = chainOf(a);
+    if (!byChain.has(c)) byChain.set(c, []);
+    byChain.get(c).push(a);
+  }
+  const jobs = [];
+  for (const [chain, list] of byChain) {
+    for (let i = 0; i < list.length; i += 30) {
+      const chunk = list.slice(i, i + 30);
+      jobs.push((async () => {
+        const pairs = await getJSON(`${DS}/tokens/v1/${chain}/${chunk.join(',')}`, { ttlMs });
+        if (!Array.isArray(pairs)) return;
+        const requested = new Map(chunk.map(a => [normAddr(chain, a), a]));
+        for (const p of pairs) {
+          const mint = requested.get(normAddr(chain, p.baseToken?.address));
+          if (!mint || (p.chainId || chain) !== chain || !quoteOk({ ...p, chainId: chain })) continue;
+          const prev = result.get(mint);
+          if (!prev || pairRank(p) > pairRank(prev)) result.set(mint, p);
+        }
+      })());
     }
   }
+  // Une chaîne qui échoue ne bloque pas les autres : on ne remonte l'erreur que si rien n'a répondu.
+  const res = await Promise.allSettled(jobs);
+  const bad = res.find(r => r.status === 'rejected');
+  if (bad && !result.size) throw bad.reason;
   return result;
 }
 
@@ -149,33 +206,33 @@ export async function marketList(view) {
   if (view === 'new') {
     const [g, prof] = await Promise.all([
       safe(getJSON(`${GT}/networks/solana/new_pools?page=1`, { ttlMs: 20000 }), j => j.data.map(geckoMint)),
-      safe(getJSON(`${DS}/token-profiles/latest/v1`, { ttlMs: 10000 }), j => j.filter(x => x.chainId === 'solana').map(x => x.tokenAddress)),
+      safe(getJSON(`${DS}/token-profiles/latest/v1`, { ttlMs: 10000 }), j => j.filter(x => enabled.has(x.chainId)).map(x => (rememberChain(x.tokenAddress, x.chainId), x.tokenAddress))),
     ]);
     mints = [...g, ...prof];
   } else if (view === 'trend') {
     const [g, top] = await Promise.all([
       safe(getJSON(`${GT}/networks/solana/trending_pools?page=1`, { ttlMs: 30000 }), j => j.data.map(geckoMint)),
-      safe(getJSON(`${DS}/token-boosts/top/v1`, { ttlMs: 20000 }), j => j.filter(x => x.chainId === 'solana').map(x => x.tokenAddress)),
+      safe(getJSON(`${DS}/token-boosts/top/v1`, { ttlMs: 20000 }), j => j.filter(x => enabled.has(x.chainId)).map(x => (rememberChain(x.tokenAddress, x.chainId), x.tokenAddress))),
     ]);
     mints = [...g, ...top];
   } else if (view === 'boost') {
     const [latest, top] = await Promise.all([
-      safe(getJSON(`${DS}/token-boosts/latest/v1`, { ttlMs: 10000 }), j => j.filter(x => x.chainId === 'solana').map(x => x.tokenAddress)),
-      safe(getJSON(`${DS}/token-boosts/top/v1`, { ttlMs: 20000 }), j => j.filter(x => x.chainId === 'solana').map(x => x.tokenAddress)),
+      safe(getJSON(`${DS}/token-boosts/latest/v1`, { ttlMs: 10000 }), j => j.filter(x => enabled.has(x.chainId)).map(x => (rememberChain(x.tokenAddress, x.chainId), x.tokenAddress))),
+      safe(getJSON(`${DS}/token-boosts/top/v1`, { ttlMs: 20000 }), j => j.filter(x => enabled.has(x.chainId)).map(x => (rememberChain(x.tokenAddress, x.chainId), x.tokenAddress))),
     ]);
     mints = [...latest, ...top];
   }
   return { mints: [...new Set(mints.filter(Boolean))].slice(0, 90), errors: [...new Set(errors)] };
 }
 
-/** Recherche DexScreener (nom, symbole ou adresse) limitée à Solana. */
+/** Recherche DexScreener (nom, symbole ou adresse) sur les chaînes actives. */
 export async function searchPairs(q) {
   const j = await getJSON(`${DS}/latest/dex/search?q=${encodeURIComponent(q)}`, { ttlMs: 10000 });
   const best = new Map();
   for (const p of j.pairs || []) {
-    if (p.chainId !== 'solana' || ![SOL_MINT, USDC_MINT].includes(p.quoteToken?.address)) continue;
+    if (!enabled.has(p.chainId) || !quoteOk(p)) continue;
     const m = p.baseToken.address;
-    if (!best.has(m) || pairRank(p) > pairRank(best.get(m))) best.set(m, p);
+    if (!best.has(m) || pairRank(p) > pairRank(best.get(m))) { best.set(m, p); rememberChain(m, p.chainId); }
   }
   return [...best.values()];
 }
@@ -202,5 +259,5 @@ export async function solUsd() {
 }
 
 export function dexscreenerLink(pair) {
-  return pair?.url || `https://dexscreener.com/solana/${pair?.pairAddress}`;
+  return pair?.url || `https://dexscreener.com/${pair?.chainId || 'solana'}/${pair?.pairAddress}`;
 }

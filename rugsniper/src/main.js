@@ -8,6 +8,8 @@ import { runConnectScreen, renderStrip, svcChip, status as svcStatus, SERVICES, 
 import * as W from './wallet.js';
 import { initMarket } from './market.js';
 import { isNewer } from './version.js';
+import { COCKPIT_HTML, updateCockpit } from './cockpit.js';
+import { chainLabel } from './config.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -123,7 +125,7 @@ function render() {
   $('#panic').hidden = !open.length;
   $('#positions').innerHTML = open.length ? open.map(p => `
     <div class="item tap" data-pos="${esc(p.id)}">
-      <div class="row between"><span class="t">${esc(p.sym)} <span class="muted small">${esc(p.dexId)}</span></span>
+      <div class="row between"><span class="t">${esc(p.sym)} <span class="muted small mono">${esc(p.dexId)} · ${esc(chainLabel(p.chain || 'solana'))}</span></span>
         <span class="${(p.pnlPct || 0) >= 0 ? 'pos' : 'neg'}"><b>${signed(p.pnlPct || 0, 1)}%</b></span></div>
       <div class="small muted">Mise ${sol(p.solIn, 3)} · Valeur ${sol(p.valueSol, 4)} · depuis ${Math.round((Date.now() - p.openedAt) / 60000)} min${p.tp1Done ? ' · TP1 ✓' : ''}</div>
       <div class="small muted">${p.plan ? `Le bot vise +${p.plan.tp2Pct}% · stop −${p.plan.stopPct}% · ` : ''}Touche pour le graphique</div>
@@ -133,12 +135,13 @@ function render() {
   renderStrip($('#strip'), logs, logFilter);
   renderRadar();
   renderJournal();
+  updateCockpit(engine, settings);
 }
 
 function renderLog() {
   renderStrip($('#strip'), logs, logFilter);
   const list = logFilter ? logs.filter(l => l.svc === logFilter) : logs;
-  $('#logTitle').textContent = logFilter ? `Actions ${SERVICES[logFilter].name}` : 'Toutes les actions';
+  $('#logTitle').textContent = logFilter ? `EXECUTION LOG · ${SERVICES[logFilter].name.toUpperCase()}` : 'EXECUTION LOG · LIVE';
   $('#log').innerHTML = list.slice(0, 100).map(l => `<div class="lg ${l.level}">${svcChip(l.svc)}<span class="lt">${time(l.t)}</span><span>${esc(l.msg)}${l.n > 1 ? ` <span class="rep">×${l.n}</span>` : ''}</span></div>`).join('')
     || `<p class="muted small">Aucune action ${logFilter ? SERVICES[logFilter].name : ''} pour l’instant.</p>`;
 }
@@ -153,11 +156,11 @@ function renderRadar() {
     const p = c.pair;
     const col = c.fails.length ? 'var(--red)' : c.score >= settings.minScore ? 'var(--green)' : 'var(--amber)';
     return `<div class="item">
-      <div class="row between"><span class="t">${esc(p.baseToken.symbol)} <span class="muted small">${esc(p.dexId)} · ${esc(c.src || '')}</span></span>
+      <div class="row between"><span class="t">${esc(p.baseToken.symbol)} <span class="muted small mono">${esc(p.dexId)} · ${esc(chainLabel(p.chainId || 'solana'))} · ${esc(c.src || '')}</span></span>
         <span class="score" style="color:${col}">${c.score}</span></div>
       <div class="small muted">${esc(c.stage)} · mcap $${k(c.mcap)} · ${c.liq ? 'liq $' + k(c.liq) : 'courbe pump'} · ${time(c.t)}</div>
       <div class="tags">${c.reasons.map(x => `<span class="tag ok">${esc(x)}</span>`).join('')}${c.fails.map(x => `<span class="tag ko">${esc(x)}</span>`).join('')}</div>
-      <div class="small" style="margin-top:6px"><a href="${esc(p.url)}" target="_blank" rel="noopener">DexScreener ↗</a> · <a href="https://rugcheck.xyz/tokens/${esc(c.mint)}" target="_blank" rel="noopener">RugCheck ↗</a></div>
+      <div class="small" style="margin-top:6px"><a href="${esc(p.url)}" target="_blank" rel="noopener">DexScreener ↗</a>${(p.chainId || 'solana') === 'solana' ? ` · <a href="https://rugcheck.xyz/tokens/${esc(c.mint)}" target="_blank" rel="noopener">RugCheck ↗</a>` : ''}</div>
     </div>`;
   }).join('');
 }
@@ -182,11 +185,11 @@ function showPosition(id) {
   if (!p) return;
   addLog({ t: Date.now(), svc: 'tv', level: 'info', msg: `Graphique ${p.sym} ouvert` });
   alertDlg(`${p.sym} · ${signed(p.pnlPct || 0, 1)}%`, `
-    <iframe class="chart" src="${esc(dexChartEmbed(p.pairAddress))}" title="Graphique ${esc(p.sym)}" loading="lazy"></iframe>
+    <iframe class="chart" src="${esc(dexChartEmbed(p.pairAddress, p.chain || 'solana'))}" title="Graphique ${esc(p.sym)}" loading="lazy"></iframe>
     <p class="small muted">Graphique TradingView fourni par DexScreener · entrée ${p.entryPrice.toExponential(3)} SOL · plus haut ${signed((p.peakPrice / p.entryPrice - 1) * 100, 1)}%</p>
     ${p.sells.map(s => `<div class="small">${time(s.t)} vendu ${s.pct}% → ${sol(s.sol)} (${esc(s.reason)})</div>`).join('')}
     <div class="row"><a class="btn small" href="${esc(p.url)}" target="_blank" rel="noopener">DexScreener ↗</a>
-    <a class="btn small" href="https://rugcheck.xyz/tokens/${esc(p.mint)}" target="_blank" rel="noopener">RugCheck ↗</a></div>`);
+    ${(p.chain || 'solana') === 'solana' ? `<a class="btn small" href="https://rugcheck.xyz/tokens/${esc(p.mint)}" target="_blank" rel="noopener">RugCheck ↗</a>` : ''}</div>`);
 }
 
 let tvMounted = false;
@@ -528,6 +531,7 @@ function startConnect() {
   });
 }
 
+$('#cockpit').innerHTML = COCKPIT_HTML;
 const market = initMarket({
   $, getEngine: () => engine, getSettings: () => settings, toast, addLog,
   dialog: (title, html) => alertDlg(title, html),

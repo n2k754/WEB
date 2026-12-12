@@ -1,0 +1,268 @@
+// Tableau de bord « cockpit » néon : streak, carte de liquidité multi-chaînes (bulles), courbe d'equity,
+// order flow, analytics et log d'exécution. Tout est calculé à partir de l'état du moteur.
+import { solUsd } from './dex.js';
+import { chainLabel } from './config.js';
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const hhmmss = t => new Date(t).toLocaleTimeString('fr-FR');
+const PINK = '#ff3df2', GREEN = '#34d399', GOLD = '#facc15', CYAN = '#22d3ee';
+
+export const COCKPIT_HTML = `
+  <div class="ticker mono" id="ck-ticker"></div>
+
+  <section class="panel streak">
+    <div class="plabel mono"><span>AI TRADER · LIVE STREAK</span><span class="pchip" id="ck-chip">SNIPER</span></div>
+    <div class="row between">
+      <div><div class="mult" id="ck-mult">1.00X</div><span class="delta" id="ck-delta">+0.0%</span></div>
+      <div class="nodes"><span class="mono tiny muted">NODES</span><b id="ck-nodes">0</b></div>
+    </div>
+    <div class="bars" id="ck-bars"></div>
+  </section>
+
+  <section class="panel">
+    <div class="plabel mono"><span>LIQUIDITY MAP · MULTI-CHAIN</span><span class="muted" id="ck-mapinfo"></span></div>
+    <canvas id="ck-canvas" height="230"></canvas>
+    <div class="legend mono" id="ck-legend"></div>
+  </section>
+
+  <section class="panel">
+    <div class="plabel mono"><span>EQUITY CURVE · LIVE</span><span class="muted" id="ck-eqinfo"></span></div>
+    <div id="ck-equity"></div>
+  </section>
+
+  <section class="panel">
+    <div class="plabel mono"><span>ORDER FLOW · LIVE</span><span class="pchip ok">STREAM</span></div>
+    <div id="ck-flow"></div>
+  </section>
+
+  <section class="panel">
+    <div class="plabel mono"><span>ANALYTICS · DISTRIBUTION</span></div>
+    <div class="two">
+      <div><div class="mono tiny" style="color:${PINK}">PNL HIST</div><div id="ck-hist"></div></div>
+      <div><div class="mono tiny" style="color:${GREEN}">WIN RATE</div><div id="ck-win"></div></div>
+    </div>
+  </section>`;
+
+// ------------------------------------------------------------------ données
+export function closedTrades(engine) {
+  return engine.state.trades.filter(x => x.mode === engine.s.mode).slice().reverse(); // plus ancien -> plus récent
+}
+
+export function flowEvents(engine) {
+  const mode = engine.s.mode;
+  const ev = [];
+  for (const p of [...engine.state.positions.filter(x => x.mode === mode), ...engine.state.trades.filter(x => x.mode === mode)]) {
+    ev.push({ t: p.openedAt, side: 'BUY', sym: p.sym, chain: p.chain || 'solana', sol: p.solIn });
+    for (const s of p.sells || []) ev.push({ t: s.t, side: 'SELL', sym: p.sym, chain: p.chain || 'solana', sol: s.sol, note: s.reason });
+  }
+  return ev.sort((a, b) => b.t - a.t);
+}
+
+/** Histogramme des PnL (%) en classes fixes. */
+export function pnlHistogram(trades) {
+  const edges = [-100, -50, -30, -20, -10, 0, 10, 20, 40, 80, Infinity];
+  const bins = new Array(edges.length - 1).fill(0);
+  for (const x of trades) {
+    const pct = x.solIn ? (x.solOut / x.solIn - 1) * 100 : 0;
+    const i = edges.findIndex((e, k) => pct >= e && pct < edges[k + 1]);
+    bins[i < 0 ? 0 : i]++;
+  }
+  return bins;
+}
+
+/** Taux de réussite glissant (fenêtre de 5 trades), valeurs 0-1. */
+export function rollingWinRate(trades, win = 5) {
+  const out = [];
+  for (let i = 0; i < trades.length; i++) {
+    const slice = trades.slice(Math.max(0, i - win + 1), i + 1);
+    out.push(slice.filter(x => x.pnlSol > 0).length / slice.length);
+  }
+  return out.slice(-24);
+}
+
+export function maxDrawdownPct(points) {
+  let peak = -Infinity, dd = 0;
+  for (const p of points) { peak = Math.max(peak, p.v); if (peak > 0) dd = Math.max(dd, (1 - p.v / peak) * 100); }
+  return dd;
+}
+
+// ------------------------------------------------------------------ rendu SVG
+function barsSvg(values, color, { w = 160, h = 64, max } = {}) {
+  const m = max ?? Math.max(1, ...values);
+  const bw = w / Math.max(values.length, 1);
+  return `<svg viewBox="0 0 ${w} ${h}" class="bsvg" preserveAspectRatio="none">${values.map((v, i) => {
+    const bh = Math.max(2, (v / m) * (h - 4));
+    return `<rect x="${(i * bw + 1).toFixed(1)}" y="${(h - bh).toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${bh.toFixed(1)}" rx="1.5" fill="${color}" opacity="${(0.45 + 0.55 * (v / m)).toFixed(2)}"/>`;
+  }).join('')}</svg>`;
+}
+
+function curveSvg(points, { w = 340, h = 110 } = {}) {
+  if (points.length < 2) return `<div class="empty mono">EN ATTENTE DE DONNÉES — DÉMARRE LE BOT</div>`;
+  const vs = points.map(p => p.v);
+  const lo = Math.min(...vs), hi = Math.max(...vs);
+  const span = hi - lo || Math.max(hi * 0.01, 1e-6);
+  const x = i => (i / (points.length - 1)) * w;
+  const y = v => h - 6 - ((v - lo) / span) * (h - 14);
+  const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
+  return `<svg viewBox="0 0 ${w} ${h}" class="csvg" preserveAspectRatio="none">
+    <defs><linearGradient id="eqg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${GREEN}" stop-opacity=".45"/><stop offset="1" stop-color="${GREEN}" stop-opacity="0"/></linearGradient></defs>
+    <path d="${line} L${w},${h} L0,${h} Z" fill="url(#eqg)"/>
+    <path d="${line}" fill="none" stroke="${GREEN}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+  </svg>`;
+}
+
+function sparkSvg(points) {
+  if (points.length < 2) return '';
+  const vs = points.map(p => p.v);
+  const lo = Math.min(...vs), hi = Math.max(...vs), span = hi - lo || 1e-6;
+  const w = 220, h = 46;
+  const line = points.map((p, i) => `${i ? 'L' : 'M'}${((i / (points.length - 1)) * w).toFixed(1)},${(h - 3 - ((p.v - lo) / span) * (h - 8)).toFixed(1)}`).join(' ');
+  return `<svg viewBox="0 0 ${w} ${h}" class="csvg" preserveAspectRatio="none" style="height:46px">
+    <defs><linearGradient id="spg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${PINK}" stop-opacity=".5"/><stop offset="1" stop-color="${PINK}" stop-opacity="0"/></linearGradient></defs>
+    <path d="${line} L${w},${h} L0,${h} Z" fill="url(#spg)"/><path d="${line}" fill="none" stroke="${PINK}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+// ------------------------------------------------------------------ carte de liquidité (canvas)
+const map = { nodes: [], raf: 0, canvas: null, w: 0, h: 230 };
+
+const hash = str => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0; return h; };
+const rnd = (seed, k) => ((Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453) % 1 + 1) % 1;
+
+export function buildNodes(engine) {
+  const minScore = engine.s.minScore;
+  const open = new Map(engine.positions.map(p => [p.mint, p]));
+  const out = [];
+  for (const r of engine.radar.slice(0, 70)) {
+    const pos = open.get(r.mint);
+    const kind = pos ? 'gold' : (r.fails?.length || r.stage === 'filtré' || /✗|insuffisant|parti|chute/.test(r.stage)) ? 'pink' : 'green';
+    out.push({ id: r.mint, sym: r.pair?.baseToken?.symbol || '?', chain: r.pair?.chainId || 'solana', kind, mcap: r.mcap || 0, score: r.score || 0, hot: r.score >= minScore, pnl: pos?.pnlPct });
+    open.delete(r.mint);
+  }
+  for (const p of open.values()) out.push({ id: p.mint, sym: p.sym, chain: p.chain || 'solana', kind: 'gold', mcap: 0, score: 0, hot: true, pnl: p.pnlPct });
+  return out;
+}
+
+function drawMap(ts) {
+  const c = map.canvas;
+  if (!c || !c.isConnected) { map.raf = 0; return; }
+  if (document.hidden || !c.offsetParent) { map.raf = 0; return; } // onglet masqué : on économise la batterie
+  const dpr = window.devicePixelRatio || 1;
+  const W = c.clientWidth, H = map.h;
+  if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const t = ts / 1000;
+  const col = { pink: PINK, green: GREEN, gold: GOLD };
+  const pts = map.nodes.map(n => {
+    const s = hash(n.id);
+    const x = (0.07 + rnd(s, 1) * 0.86 + Math.sin(t * 0.35 + rnd(s, 3) * 6.28) * 0.018) * W;
+    const y = (0.1 + rnd(s, 2) * 0.8 + Math.cos(t * 0.3 + rnd(s, 4) * 6.28) * 0.025) * H;
+    const r = 2.5 + clamp(Math.log10(Math.max(n.mcap, 1000)) - 3.5, 0, 3) * 2.2 + (n.kind === 'gold' ? 2.5 : 0);
+    return { n, x, y, r };
+  });
+  // liens entre voisins de même chaîne (réseau « mycélium »)
+  g.lineWidth = 1;
+  for (let i = 0; i < pts.length; i++) {
+    let links = 0;
+    for (let j = i + 1; j < pts.length && links < 3; j++) {
+      if (pts[i].n.chain !== pts[j].n.chain) continue;
+      const d = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y);
+      if (d < 85) { links++; g.strokeStyle = `rgba(160,140,255,${(0.28 * (1 - d / 85)).toFixed(3)})`; g.beginPath(); g.moveTo(pts[i].x, pts[i].y); g.lineTo(pts[j].x, pts[j].y); g.stroke(); }
+    }
+  }
+  for (const { n, x, y, r } of pts) {
+    const pulse = n.kind === 'gold' ? 1 + Math.sin(t * 3 + x) * 0.18 : 1;
+    const rr = r * pulse;
+    const grad = g.createRadialGradient(x, y, 0, x, y, rr * 3.2);
+    grad.addColorStop(0, col[n.kind] + 'cc'); grad.addColorStop(1, col[n.kind] + '00');
+    g.fillStyle = grad; g.beginPath(); g.arc(x, y, rr * 3.2, 0, 6.283); g.fill();
+    g.fillStyle = col[n.kind]; g.beginPath(); g.arc(x, y, rr, 0, 6.283); g.fill();
+  }
+  g.font = '9px ui-monospace, Menlo, monospace';
+  g.textBaseline = 'middle';
+  let shown = 0;
+  for (const { n, x, y, r } of pts.filter(p => p.n.kind === 'gold').concat(pts.filter(p => p.n.kind === 'green' && p.n.hot).sort((a, b) => b.n.score - a.n.score).slice(0, 3))) {
+    if (shown++ > 8) break;
+    const txt = n.kind === 'gold' && n.pnl != null ? `${n.sym} ${n.pnl >= 0 ? '+' : ''}${n.pnl.toFixed(1)}%` : `${n.sym} · ${chainLabel(n.chain)}`;
+    const tw = g.measureText(txt).width;
+    const tx = clamp(x + r + 5, 2, W - tw - 6);
+    g.fillStyle = 'rgba(8,8,22,.72)'; g.fillRect(tx - 3, y - 7, tw + 6, 14);
+    g.fillStyle = n.kind === 'gold' ? GOLD : CYAN; g.fillText(txt, tx, y);
+  }
+  map.raf = requestAnimationFrame(drawMap);
+}
+
+// ------------------------------------------------------------------ mise à jour
+let solPrice = null;
+let solAt = 0;
+
+export function updateCockpit(engine, settings) {
+  const $ = id => document.getElementById(id);
+  if (!$('ck-ticker')) return;
+  const live = settings.mode === 'live';
+  if (Date.now() - solAt > 60_000) { solAt = Date.now(); solUsd().then(v => { if (v) solPrice = v; }).catch(() => {}); }
+
+  const eq = engine.state.equity?.[settings.mode] || [];
+  const start = live ? (eq[0]?.v ?? 0) : (Number(settings.paperStartSol) || 1);
+  const now = eq.length ? eq[eq.length - 1].v : start;
+  const mult = start > 0 ? now / start : 1;
+  const pct = (mult - 1) * 100;
+  const trades = closedTrades(engine);
+  const wins = trades.filter(x => x.pnlSol > 0).length;
+  const winRate = trades.length ? wins / trades.length : 0;
+  const radar = engine.radar;
+  const top = radar.filter(r => !r.fails?.length).sort((a, b) => b.score - a.score).slice(0, 5);
+  const confidence = top.length ? top.reduce((a, r) => a + r.score, 0) / top.length : 0;
+  const ms = engine.lastScan?.ms;
+  const chains = engine.lastScan?.chains || 0;
+  const nodes = engine.lastScan?.watching ?? engine.watch.size;
+  const rets = trades.map(x => (x.solIn ? x.solOut / x.solIn - 1 : 0));
+  const mean = rets.reduce((a, x) => a + x, 0) / (rets.length || 1);
+  const sd = Math.sqrt(rets.reduce((a, x) => a + (x - mean) ** 2, 0) / (rets.length || 1));
+  const sharpe = sd > 0 ? mean / sd * Math.sqrt(rets.length) : 0;
+
+  $('ck-ticker').innerHTML = `<span><i class="dot ${engine.running ? 'on' : ''}"></i>RUGSNIPER ${engine.running ? 'LIVE' : 'IDLE'}</span><span>SOL ${solPrice ? '$' + solPrice.toFixed(2) : '—'}</span><span>${chains || '—'} CHAÎNES</span><span>POS ${engine.positions.length}/${settings.maxPositions}</span><span>SCAN ${ms != null ? ms + ' ms' : '—'}</span>`;
+  $('ck-chip').textContent = live ? 'RÉEL' : 'SIMU';
+  $('ck-mult').textContent = mult.toFixed(2) + 'X';
+  $('ck-delta').textContent = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
+  $('ck-delta').className = 'delta ' + (pct >= 0 ? 'up' : 'down');
+  $('ck-nodes').textContent = nodes;
+  const bar = (label, v, color, txt) => `<div class="bar"><span class="mono tiny">${label}</span><div class="track"><i style="width:${clamp(v, 2, 100).toFixed(0)}%;background:${color}"></i></div><b class="mono tiny">${txt}</b></div>`;
+  $('ck-bars').innerHTML =
+    bar('CONFIDENCE', confidence, CYAN, `${confidence.toFixed(0)}`) +
+    bar('WIN RATE', winRate * 100, GREEN, trades.length ? `${(winRate * 100).toFixed(0)}%` : '—') +
+    bar('LATENCY', ms != null ? 100 - ms / 40 : 0, GOLD, ms != null ? `${ms} ms` : '—') +
+    bar('SHARPE', clamp(sharpe * 25, 0, 100), PINK, trades.length ? sharpe.toFixed(2) : '—');
+
+  // panneau principal (hero) : sparkline + trades
+  const spark = document.getElementById('heroSpark');
+  if (spark) spark.innerHTML = sparkSvg(eq.slice(-80));
+  const hs = document.getElementById('heroStats');
+  if (hs) hs.innerHTML = `<div><span class="mono tiny muted">TRADES</span><b>${trades.length}</b></div><div><span class="mono tiny muted">WIN</span><b>${trades.length ? Math.round(winRate * 100) + '%' : '—'}</b></div><div><span class="mono tiny muted">SHARPE</span><b>${trades.length ? sharpe.toFixed(2) : '—'}</b></div>`;
+  const hl = document.getElementById('heroLabel');
+  if (hl) hl.innerHTML = `BOT_001 // ${engine.running ? 'ACTIVE' : 'STANDBY'} <span class="pchip ${engine.running ? 'ok' : ''}">${live ? 'LIVE' : 'SIM'}</span>`;
+
+  // carte de liquidité
+  map.nodes = buildNodes(engine);
+  const cnt = k => map.nodes.filter(n => n.kind === k).length;
+  $('ck-legend').innerHTML = `<span style="color:${PINK}">● REJETÉS ${cnt('pink')}</span><span style="color:${GREEN}">● CANDIDATS ${cnt('green')}</span><span style="color:${GOLD}">● POSITIONS ${cnt('gold')}</span>`;
+  $('ck-mapinfo').textContent = `${map.nodes.length} nodes`;
+  map.canvas = $('ck-canvas');
+  if (!map.raf && map.canvas.offsetParent && !document.hidden) map.raf = requestAnimationFrame(drawMap);
+
+  // equity
+  const peak = eq.length ? Math.max(...eq.map(p => p.v)) : start;
+  $('ck-equity').innerHTML = curveSvg(eq) + `<div class="eqfoot mono tiny"><span>START <b>${start.toFixed(3)}</b></span><span>NOW <b class="${now >= start ? 'up' : 'down'}">${now.toFixed(3)}</b></span><span>PEAK <b>${peak.toFixed(3)}</b></span></div>`;
+  $('ck-eqinfo').textContent = eq.length > 1 ? `MAX DD ${maxDrawdownPct(eq).toFixed(1)}%` : '';
+
+  // order flow
+  const ev = flowEvents(engine).slice(0, 8);
+  $('ck-flow').innerHTML = ev.map(e => `<div class="fl"><span class="tg ${e.side === 'BUY' ? 'buy' : 'sell'}">${e.side === 'BUY' ? 'LONG' : 'SELL'}</span><span class="who"><b>${esc(e.sym)}</b><span class="muted tiny mono">${esc(chainLabel(e.chain))}</span></span><span class="mono tiny">${e.sol.toFixed(3)} SOL</span><span class="muted tiny mono">${hhmmss(e.t)}</span></div>`).join('')
+    || '<div class="empty mono">AUCUN ORDRE POUR L’INSTANT</div>';
+
+  // analytics
+  $('ck-hist').innerHTML = trades.length ? barsSvg(pnlHistogram(trades), PINK) : '<div class="empty mono">—</div>';
+  $('ck-win').innerHTML = trades.length ? barsSvg(rollingWinRate(trades), GREEN, { max: 1 }) : '<div class="empty mono">—</div>';
+}

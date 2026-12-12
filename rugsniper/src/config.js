@@ -2,9 +2,23 @@
 export const SOL_MINT = 'So11111111111111111111111111111111111111112';
 export const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 
+// Blockchains analysées. id = identifiant DexScreener, gecko = réseau GeckoTerminal, goplus = identifiant GoPlus (anti-rug EVM).
+// Le trading RÉEL n'est branché que sur Solana (Jupiter) : les autres chaînes sont analysées et tradées en simulation.
+export const CHAINS = [
+  { id: 'solana', label: 'Solana', gecko: 'solana', goplus: null },
+  { id: 'base', label: 'Base', gecko: 'base', goplus: '8453' },
+  { id: 'bsc', label: 'BNB Chain', gecko: 'bsc', goplus: '56' },
+  { id: 'ethereum', label: 'Ethereum', gecko: 'eth', goplus: '1' },
+  { id: 'arbitrum', label: 'Arbitrum', gecko: 'arbitrum', goplus: '42161' },
+  { id: 'polygon', label: 'Polygon', gecko: 'polygon_pos', goplus: '137' },
+  { id: 'avalanche', label: 'Avalanche', gecko: 'avax', goplus: '43114' },
+  { id: 'optimism', label: 'Optimism', gecko: 'optimism', goplus: '10' },
+];
+export const chainLabel = id => CHAINS.find(c => c.id === id)?.label || id;
+
 export const DEFAULTS = {
   // --- Mode ---
-  settingsVersion: 3,
+  settingsVersion: 4,
   autoStart: true,            // le bot démarre tout seul à l'ouverture de l'app
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
   signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
@@ -17,13 +31,17 @@ export const DEFAULTS = {
   jupiterApiKey: '',
   useGecko: true,             // source supplémentaire « nouveaux pools » (GeckoTerminal)
 
+  // --- Blockchains analysées en même temps (trading réel : Solana seulement) ---
+  chain_solana: true, chain_base: true, chain_bsc: true, chain_ethereum: true,
+  chain_arbitrum: true, chain_polygon: true, chain_avalanche: true, chain_optimism: true,
+
   // --- Cadence ---
-  scanSec: 6,                 // scan des nouveaux tokens (sniping : plus c'est rapide, plus on entre tôt)
+  scanSec: 4,                 // scan des nouveaux tokens (sniping : plus c'est rapide, plus on entre tôt)
   pollSec: 3,                 // suivi des positions ouvertes
 
   // --- Taille / risque ---
   tradeSol: 0.05,             // SOL engagés par trade
-  maxPositions: 3,
+  maxPositions: 8,            // positions ouvertes en même temps
   reserveSol: 0.03,           // jamais dépensé (frais réseau)
   dailyLossLimitSol: 0.3,     // coupe-circuit : stop si perte du jour >= ce montant
   slippageBps: 1500,          // 15 %
@@ -49,6 +67,7 @@ export const DEFAULTS = {
   top10MaxPct: 30,
   topHolderMaxPct: 10,
   rejectIfCheckFails: true,
+  evmMaxTaxPct: 10,           // chaînes EVM : taxe achat/vente max (%), via GoPlus
   useRugcheck: true,          // rapport RugCheck.xyz avant chaque achat
   rugcheckMaxScore: 50,       // score de risque normalisé max (0 = sûr, 100 = très risqué)
   rugcheckRejectCritical: true, // rejeter si risque critique (freeze, mint, LP non verrouillée, holders…)
@@ -79,6 +98,7 @@ const KEY = 'rs.settings.v1';
 const MIGRATIONS = {
   2: { ageMaxMin: [45, 60], vol5mMin: [3000, 2000], buys5mMin: [20, 15], minScore: [60, 55] },
   3: { scanSec: [10, 6], ageMinMin: [1, 0], ageMaxMin: [60, 30] },
+  4: { scanSec: [6, 4], maxPositions: [3, 8] },
 };
 
 export function loadSettings() {
@@ -103,12 +123,13 @@ export const FIELDS = [
     ['autoStart', 'Démarrer le bot automatiquement à l’ouverture', 'bool'],
     ['jupiterApiKey', 'Clé API Jupiter (optionnelle, portal.jup.ag)', 'text'],
   ]],
+  ['Blockchains analysées (réel : Solana seulement)', CHAINS.map(c => [`chain_${c.id}`, c.label, 'bool'])],
   ['Réseau', [
     ['phantomAddress', 'Ton adresse Phantom', 'text'],
     ['rpcUrl', 'RPC Solana (Helius/QuickNode conseillé)', 'text'],
     ['jupiterBase', 'API Jupiter de secours (v1)', 'text'],
     ['useGecko', 'Source « nouveaux pools » GeckoTerminal', 'bool'],
-    ['scanSec', 'Scan toutes les (s)', 'num'],
+    ['scanSec', 'Scan toutes les (s, min 3)', 'num'],
     ['pollSec', 'Suivi positions toutes les (s)', 'num'],
   ]],
   ['Taille & risque', [
@@ -140,6 +161,7 @@ export const FIELDS = [
     ['top10MaxPct', 'Top 10 holders max (%)', 'num'],
     ['topHolderMaxPct', 'Plus gros holder max (%)', 'num'],
     ['rejectIfCheckFails', 'Rejeter si vérif impossible', 'bool'],
+    ['evmMaxTaxPct', 'Autres chaînes : taxe achat/vente max (%)', 'num'],
   ]],
   ['RugCheck', [
     ['useRugcheck', 'Analyser chaque token avec RugCheck', 'bool'],
