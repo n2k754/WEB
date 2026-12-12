@@ -47,6 +47,8 @@ async function getJSON(url, { ttlMs = 5000, timeoutMs = 9000 } = {}) {
       const slot = Math.max(Date.now(), h.next);
       h.next = slot + h.minGapMs;
       if (slot > Date.now()) await wait(slot - Date.now());
+      // Une requête précédente a pu être refusée pendant l'attente : ne pas insister.
+      if (Date.now() < h.failUntil) throw new SourceError(`${h.name} en pause (réessai dans ${hostPause(bucket)} s)`);
     }
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), timeoutMs);
