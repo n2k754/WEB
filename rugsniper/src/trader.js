@@ -37,6 +37,9 @@ export class Rpc {
   /** Envoie et rediffuse jusqu'à confirmation ou expiration. */
   async sendAndConfirm(bytes, lastValidBlockHeight, timeoutMs = 60_000) {
     const sig = await this.sendRaw(bytes);
+    return this.confirm(sig, lastValidBlockHeight, timeoutMs, () => this.sendRaw(bytes).catch(() => {}));
+  }
+  async confirm(sig, lastValidBlockHeight, timeoutMs = 60_000, rebroadcast = () => {}) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
       await sleep(1500);
@@ -47,7 +50,7 @@ export class Rpc {
         const h = await this.call('getBlockHeight', [{ commitment: 'confirmed' }]);
         if (h > lastValidBlockHeight) throw new Error(`Transaction expirée (${sig})`);
       }
-      this.sendRaw(bytes).catch(() => {});
+      rebroadcast();
     }
     throw new Error(`Pas de confirmation après ${timeoutMs / 1000}s (${sig})`);
   }
@@ -83,14 +86,31 @@ export class Jupiter {
   }
 }
 
-/** Trader réel : achète/vend via Jupiter avec le keypair du bot. */
+/**
+ * Signataires : le wallet du bot (signature locale, 100 % automatique) ou Phantom
+ * (fournisseur injecté du navigateur Phantom : chaque transaction est validée dans Phantom).
+ */
+export const keypairSigner = kp => ({
+  kind: 'bot', owner: kp.publicKey.toBase58(), kp,
+  async send(tx, rpc, lastValid) { tx.sign([kp]); return rpc.sendAndConfirm(tx.serialize(), lastValid); },
+});
+export const phantomSigner = (provider, owner) => ({
+  kind: 'phantom', owner,
+  async send(tx, rpc, lastValid) {
+    const { signature } = await provider.signAndSendTransaction(tx);
+    return rpc.confirm(signature, lastValid);
+  },
+});
+
+/** Trader réel : achète/vend via Jupiter. */
 export class LiveTrader {
-  constructor(settings, keypair) {
+  constructor(settings, signer) {
     this.s = settings;
-    this.kp = keypair;
+    this.signer = signer.send ? signer : keypairSigner(signer);
+    this.kp = this.signer.kp;
     this.rpc = new Rpc(settings.rpcUrl);
     this.jup = new Jupiter(settings.jupiterBase, settings.jupiterApiKey);
-    this.owner = keypair.publicKey.toBase58();
+    this.owner = this.signer.owner;
   }
   balance() { return this.rpc.solBalance(this.owner); }
 
@@ -98,8 +118,7 @@ export class LiveTrader {
     const q = await this.jup.quote(inputMint, outputMint, amountRaw, this.s.slippageBps);
     const { swapTransaction, lastValidBlockHeight } = await this.jup.swapTx(q, this.owner, this.s.priorityMaxLamports);
     const tx = VersionedTransaction.deserialize(Uint8Array.from(atob(swapTransaction), c => c.charCodeAt(0)));
-    tx.sign([this.kp]);
-    const sig = await this.rpc.sendAndConfirm(tx.serialize(), lastValidBlockHeight);
+    const sig = await this.signer.send(tx, this.rpc, lastValidBlockHeight);
     return { sig, quote: q };
   }
 
@@ -125,6 +144,7 @@ export class LiveTrader {
   }
 
   async withdraw(to, sol) {
+    if (!this.kp) throw new Error('Retrait possible uniquement depuis le wallet du bot');
     const dest = new PublicKey(to);
     const bal = await this.rpc.call('getBalance', [this.owner, { commitment: 'confirmed' }]);
     const lamports = sol === 'max' ? bal.value - 10_000 : Math.floor(sol * LAMPORTS_PER_SOL);
@@ -164,3 +184,13 @@ export class PaperTrader {
 }
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/** Envoi de SOL depuis Phantom (fournisseur injecté) vers le wallet du bot : une validation dans Phantom. */
+export async function fundFromPhantom(provider, rpcUrl, from, to, sol) {
+  const rpc = new Rpc(rpcUrl);
+  const { blockhash, lastValidBlockHeight } = await rpc.latestBlockhash();
+  const tx = new Transaction({ feePayer: new PublicKey(from), blockhash, lastValidBlockHeight })
+    .add(SystemProgram.transfer({ fromPubkey: new PublicKey(from), toPubkey: new PublicKey(to), lamports: Math.floor(sol * LAMPORTS_PER_SOL) }));
+  const { signature } = await provider.signAndSendTransaction(tx);
+  return rpc.confirm(signature, lastValidBlockHeight);
+}

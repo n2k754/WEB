@@ -2,6 +2,7 @@
 import { discoverTokens, fetchPairs, priceInSol, solUsd } from './dex.js';
 import { marketCheck, onchainCheck, exitDecision } from './risk.js';
 import { Rpc, LiveTrader, PaperTrader } from './trader.js';
+import { rugcheckSummary, rugcheckVerdict } from './services.js';
 
 const STATE_KEY = 'rs.state.v1';
 const today = () => new Date().toISOString().slice(0, 10);
@@ -19,9 +20,9 @@ export function loadState() {
 }
 
 export class Engine {
-  constructor({ settings, keypair, onUpdate, onLog, onTrade }) {
+  constructor({ settings, signer, onUpdate, onLog, onTrade }) {
     this.s = settings;
-    this.kp = keypair;
+    this.signer = signer; // keypairSigner (bot) ou phantomSigner, null en simulation
     this.onUpdate = onUpdate || (() => {});
     this.onLog = onLog || (() => {});
     this.onTrade = onTrade || (() => {});
@@ -40,7 +41,7 @@ export class Engine {
 
   makeTrader() {
     this.trader = this.s.mode === 'live'
-      ? (this.kp ? new LiveTrader(this.s, this.kp) : null)
+      ? (this.signer ? new LiveTrader(this.s, this.signer) : null)
       : new PaperTrader(this.s, this.state.paper);
   }
 
@@ -55,14 +56,15 @@ export class Engine {
     localStorage.setItem(STATE_KEY, JSON.stringify(this.state));
   }
 
-  log(msg, level = 'info') { this.onLog({ t: Date.now(), msg, level }); }
+  /** svc : 'bot' | 'dex' | 'rug' | 'phantom' | 'tv' — sert à l'affichage par service. */
+  log(msg, level = 'info', svc = 'bot') { this.onLog({ t: Date.now(), msg, level, svc }); }
 
   get positions() { return this.state.positions.filter(p => p.mode === this.s.mode && p.open); }
 
   // ------------------------------------------------------------------ cycle de vie
   async start() {
     if (this.running) return;
-    if (this.s.mode === 'live' && !this.trader) throw new Error('Déverrouille le wallet du bot pour trader en réel');
+    if (this.s.mode === 'live' && !this.trader) throw new Error(this.s.signer === 'phantom' ? 'Connecte Phantom pour trader en réel' : 'Déverrouille le wallet du bot pour trader en réel');
     if (this.state.day !== today()) { this.state.day = today(); this.state.dayPnl = 0; }
     this.running = true;
     this.log(`Bot démarré (${this.s.mode === 'live' ? 'RÉEL' : 'simulation'})`, 'ok');
@@ -91,7 +93,7 @@ export class Engine {
   }
 
   async refreshBalance() {
-    try { this.balance = this.trader ? await this.trader.balance() : null; } catch (e) { this.log(`solde : ${e.message}`, 'err'); }
+    try { this.balance = this.trader ? await this.trader.balance() : null; } catch (e) { this.log(`solde : ${e.message}`, 'err', this.signer?.kind === 'phantom' ? 'phantom' : 'bot'); }
     this.onUpdate();
   }
 
@@ -99,7 +101,7 @@ export class Engine {
   async scan() {
     const s = this.s;
     const { tokens, errors } = await discoverTokens({ useGecko: s.useGecko });
-    errors.forEach(e => this.log(`source : ${e}`, 'warn'));
+    errors.forEach(e => this.log(`source : ${e}`, 'warn', 'dex'));
     const now = Date.now();
     for (const [mint, src] of tokens) {
       if (!this.watch.has(mint) && !this.blacklist.has(mint)) this.watch.set(mint, { src, firstSeen: now, nextCheck: 0 });
@@ -115,16 +117,19 @@ export class Engine {
     const pairs = await fetchPairs(due);
     const sol = await solUsd();
     const candidates = [];
+    let passed = 0;
     for (const mint of due) {
       const pair = pairs.get(mint);
       const w = this.watch.get(mint);
       if (!pair) { w.nextCheck = now + 30_000; continue; }
       const m = marketCheck(pair, s, now);
       this.pushRadar({ mint, pair, src: w.src, ...m, stage: m.pass ? 'candidat' : 'filtré' });
+      if (m.pass) passed++;
       if (m.pass && m.score >= s.minScore) candidates.push({ mint, pair, m });
       else w.nextCheck = now + 20_000; // ré-analyse plus tard (volume/âge évoluent)
     }
 
+    this.log(`Scan : ${tokens.size} tokens découverts, ${due.length} analysés, ${passed} passent les filtres, ${candidates.length} candidats`, 'info', 'dex');
     candidates.sort((a, b) => b.m.score - a.m.score);
     for (const c of candidates) {
       if (!this.running) break;
@@ -142,17 +147,34 @@ export class Engine {
     if (!oc.pass) {
       this.blacklist.add(mint); this.watch.delete(mint);
       this.pushRadar({ mint, pair, ...m, fails: [...m.fails, ...oc.fails], reasons: [...m.reasons, ...oc.reasons], stage: 'anti-rug ✗' });
-      this.log(`✗ ${sym} rejeté : ${oc.fails.join(', ')}`);
+      this.log(`✗ ${sym} rejeté (on-chain) : ${oc.fails.join(', ')}`);
       return;
+    }
+    if (s.useRugcheck) {
+      try {
+        const v = rugcheckVerdict(await rugcheckSummary(mint), s);
+        oc.reasons.push(v.label);
+        if (!v.pass) {
+          this.blacklist.add(mint); this.watch.delete(mint);
+          this.pushRadar({ mint, pair, ...m, fails: [...m.fails, ...v.fails], reasons: [...m.reasons, ...oc.reasons], stage: 'RugCheck ✗' });
+          this.log(`✗ ${sym} rejeté : ${v.fails.join(', ')}`, 'warn', 'rug');
+          return;
+        }
+        this.log(`✓ ${sym} validé : ${v.label}`, 'ok', 'rug');
+      } catch (e) {
+        this.log(`${sym} : RugCheck indisponible (${e.message})`, 'warn', 'rug');
+        if (s.rugcheckRequired) { this.watch.get(mint) && (this.watch.get(mint).nextCheck = Date.now() + 30_000); return; }
+      }
     }
     const bal = await this.trader.balance();
     this.balance = bal;
-    if (bal - s.reserveSol < s.tradeSol) { this.log(`Fonds insuffisants (${bal.toFixed(3)} SOL) — alimente le wallet du bot`, 'warn'); return; }
+    if (bal - s.reserveSol < s.tradeSol) { this.log(`Fonds insuffisants (${bal.toFixed(3)} SOL) — alimente le wallet depuis Phantom`, 'warn', 'phantom'); return; }
 
     const price = priceInSol(pair, solUsdPrice);
     if (!(price > 0)) return;
     this.busy.add(mint);
     this.log(`→ Achat ${sym} score ${m.score} (${[...m.reasons, ...oc.reasons].join(' · ')})`, 'ok');
+    if (this.signer?.kind === 'phantom') this.log(`Valide l’achat de ${sym} dans Phantom…`, 'warn', 'phantom');
     try {
       const r = await this.trader.buy(mint, s.tradeSol, price);
       let decimals = oc.decimals;
@@ -170,7 +192,8 @@ export class Engine {
       this.blacklist.add(mint); this.watch.delete(mint);
       this.save();
       this.onTrade({ side: 'buy', pos });
-      this.log(`✓ Acheté ${sym} : ${s.tradeSol} SOL (${r.sig.slice(0, 10)}…)`, 'ok');
+      this.log(`✓ Acheté ${sym} : ${s.tradeSol} SOL (${r.sig.slice(0, 10)}…)`, 'ok', s.mode === 'live' ? (this.signer.kind === 'phantom' ? 'phantom' : 'bot') : 'bot');
+      this.log(`Graphique ${sym} prêt (touche la position)`, 'info', 'tv');
     } catch (e) {
       this.log(`Achat ${sym} échoué : ${e.message}`, 'err');
     } finally {
@@ -185,6 +208,7 @@ export class Engine {
     if (!open.length) return;
     const pairs = await fetchPairs(open.map(p => p.mint));
     const sol = await solUsd();
+    this.dexTicks = (this.dexTicks || 0) + 1;
     for (const pos of open) {
       const pair = pairs.get(pos.mint);
       if (!pair || this.busy.has(pos.mint)) continue;
@@ -203,7 +227,8 @@ export class Engine {
 
   async exit(pos, d, price) {
     this.busy.add(pos.mint);
-    this.log(`← Vente ${d.pct}% ${pos.sym} : ${d.reason}`, d.urgent ? 'err' : 'info');
+    this.log(`← Vente ${d.pct}% ${pos.sym} : ${d.reason}`, d.urgent ? 'err' : 'info', d.urgent && /RUG/.test(d.reason) ? 'rug' : 'bot');
+    if (this.signer?.kind === 'phantom' && this.s.mode === 'live') this.log(`Valide la vente de ${pos.sym} dans Phantom…`, 'warn', 'phantom');
     try {
       const r = await this.trader.sell(pos.mint, d.pct, price);
       pos.solOut += r.solOut;

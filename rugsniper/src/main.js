@@ -2,7 +2,9 @@
 import { loadSettings, saveSettings, DEFAULTS, FIELDS } from './config.js';
 import { Engine } from './engine.js';
 import { k } from './risk.js';
-import { Rpc, LiveTrader } from './trader.js';
+import { Rpc, LiveTrader, keypairSigner, phantomSigner, fundFromPhantom } from './trader.js';
+import { phantomProvider, connectPhantom, openInPhantomLink, tradingViewWidget, dexChartEmbed } from './services.js';
+import { runConnectScreen, renderStrip, svcChip, status as svcStatus, SERVICES, short } from './connect.js';
 import * as W from './wallet.js';
 
 const $ = s => document.querySelector(s);
@@ -13,21 +15,42 @@ const time = t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', min
 
 let settings = loadSettings();
 let keypair = null;
+let phantomAddr = null;   // adresse connectée via le fournisseur Phantom (navigateur Phantom)
 let engine;
 let logs = [];
+let logFilter = null;
 let wakeLock = null;
 
+const LOGS_KEY = 'rs.logs.v1';
+try { logs = JSON.parse(localStorage.getItem(LOGS_KEY) || '[]'); } catch { logs = []; }
+const persistLogs = () => { try { localStorage.setItem(LOGS_KEY, JSON.stringify(logs.slice(0, 300))); } catch { /* plein */ } };
+
+function addLog(e) {
+  logs.unshift(e);
+  logs = logs.slice(0, 300);
+  persistLogs();
+  renderLog();
+}
+
 // ------------------------------------------------------------------ moteur
+function currentSigner() {
+  if (settings.signer === 'phantom') {
+    const p = phantomProvider();
+    return p && phantomAddr ? phantomSigner(p, phantomAddr) : null;
+  }
+  return keypair ? keypairSigner(keypair) : null;
+}
+
 function buildEngine() {
   engine = new Engine({
-    settings, keypair,
+    settings, signer: currentSigner(),
     onUpdate: render,
-    onLog: e => { logs.unshift(e); logs = logs.slice(0, 200); renderLog(); },
+    onLog: addLog,
     onTrade: ({ side, pos, reason }) => {
-      const msg = side === 'buy' ? `🟢 Achat ${pos.sym} (${settings.tradeSol} SOL)` : `🔴 Vente ${pos.sym} : ${reason}`;
-      toast(msg);
+      const msg = side === 'buy' ? `Achat ${pos.sym} (${settings.tradeSol} SOL)` : `Vente ${pos.sym} : ${reason}`;
+      toast((side === 'buy' ? '🟢 ' : '🔴 ') + msg);
       navigator.vibrate?.(side === 'buy' ? 80 : [60, 60, 60]);
-      if (document.hidden && Notification?.permission === 'granted') {
+      if (document.hidden && window.Notification?.permission === 'granted') {
         navigator.serviceWorker?.ready.then(r => r.showNotification('RugSniper', { body: msg, icon: 'icons/icon-192.png', tag: pos.id }));
       }
     },
@@ -40,7 +63,10 @@ async function toggleBot() {
     engine.stop();
     releaseWake();
   } else {
-    if (settings.mode === 'live' && !keypair) { toast('Déverrouille le wallet du bot (onglet Wallet)'); switchTab('wallet'); return; }
+    if (settings.mode === 'live' && !engine.trader) {
+      toast(settings.signer === 'phantom' ? 'Connecte Phantom (onglet Wallet)' : 'Déverrouille le wallet du bot (onglet Wallet)');
+      switchTab('wallet'); return;
+    }
     try {
       if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
       await engine.start();
@@ -63,9 +89,9 @@ document.addEventListener('visibilitychange', () => {
 function render() {
   if (!engine) return;
   const live = settings.mode === 'live';
-  $('#modeBadge').textContent = live ? 'RÉEL' : 'SIMULATION';
+  $('#modeBadge').textContent = live ? (settings.signer === 'phantom' ? 'RÉEL · PHANTOM' : 'RÉEL') : 'SIMULATION';
   $('#modeBadge').classList.toggle('live', live);
-  $('#balLabel').textContent = live ? 'wallet bot' : 'simulé';
+  $('#balLabel').textContent = live ? (settings.signer === 'phantom' ? 'Phantom' : 'wallet bot') : 'simulé';
   const bal = live ? engine.balance : engine.state.paper.sol;
   $('#balance').textContent = sol(bal, 3);
   const pnl = engine.state.dayPnl || 0;
@@ -75,6 +101,7 @@ function render() {
   const btn = $('#toggleBot');
   btn.textContent = engine.running ? '■ Arrêter le bot' : '▶ Démarrer le bot';
   btn.className = 'btn wide ' + (engine.running ? 'stop' : 'primary');
+  $('.hero').classList.toggle('running', engine.running);
   const ls = engine.lastScan;
   $('#status').textContent = engine.running
     ? `Actif · ${ls ? `dernier scan ${time(ls.t)} · ${ls.watching} tokens surveillés` : 'premier scan…'}`
@@ -84,27 +111,33 @@ function render() {
   $('#posCount').textContent = open.length ? `(${open.length}/${settings.maxPositions})` : '';
   $('#panic').hidden = !open.length;
   $('#positions').innerHTML = open.length ? open.map(p => `
-    <div class="item">
+    <div class="item tap" data-pos="${esc(p.id)}">
       <div class="row between"><span class="t">${esc(p.sym)} <span class="muted small">${esc(p.dexId)}</span></span>
         <span class="${(p.pnlPct || 0) >= 0 ? 'pos' : 'neg'}"><b>${signed(p.pnlPct || 0, 1)}%</b></span></div>
       <div class="small muted">Mise ${sol(p.solIn, 3)} · Valeur ${sol(p.valueSol, 4)} · depuis ${Math.round((Date.now() - p.openedAt) / 60000)} min${p.tp1Done ? ' · TP1 ✓' : ''}</div>
-      <div class="small"><a href="${esc(p.url)}" target="_blank" rel="noopener">Voir sur DexScreener ↗</a></div>
+      <div class="small muted">Touche pour le graphique</div>
     </div>`).join('') : '<p class="muted small">Aucune position.</p>';
+  document.querySelectorAll('[data-pos]').forEach(el => el.onclick = () => showPosition(el.dataset.pos));
 
+  renderStrip($('#strip'), logs, logFilter);
   renderRadar();
   renderJournal();
 }
 
 function renderLog() {
-  $('#log').innerHTML = logs.slice(0, 80).map(l => `<div class="${l.level}">${time(l.t)} ${esc(l.msg)}</div>`).join('') || '<span class="muted">—</span>';
+  renderStrip($('#strip'), logs, logFilter);
+  const list = logFilter ? logs.filter(l => l.svc === logFilter) : logs;
+  $('#logTitle').textContent = logFilter ? `Actions ${SERVICES[logFilter].name}` : 'Toutes les actions';
+  $('#log').innerHTML = list.slice(0, 100).map(l => `<div class="lg ${l.level}">${svcChip(l.svc)}<span class="lt">${time(l.t)}</span><span>${esc(l.msg)}</span></div>`).join('')
+    || `<p class="muted small">Aucune action ${logFilter ? SERVICES[logFilter].name : ''} pour l’instant.</p>`;
 }
 
 function renderRadar() {
   const r = engine.radar;
   $('#radarInfo').textContent = r.length
-    ? `${r.length} tokens analysés récemment (DexScreener${settings.useGecko ? ' + GeckoTerminal' : ''}). Seuil d’achat : score ≥ ${settings.minScore} + contrôles anti-rug.`
+    ? `${r.length} tokens analysés récemment (DexScreener${settings.useGecko ? ' + GeckoTerminal' : ''}). Seuil d’achat : score ≥ ${settings.minScore} + contrôles anti-rug${settings.useRugcheck ? ' + RugCheck' : ''}.`
     : 'Le radar s’alimente quand le bot tourne.';
-  $("#radar").innerHTML = [...r].sort((a, b) => (a.fails.length - b.fails.length) || (b.score - a.score)).map(c => {
+  $('#radar').innerHTML = [...r].sort((a, b) => (a.fails.length - b.fails.length) || (b.score - a.score)).map(c => {
     const p = c.pair;
     const col = c.fails.length ? 'var(--red)' : c.score >= settings.minScore ? 'var(--green)' : 'var(--amber)';
     return `<div class="item">
@@ -112,7 +145,7 @@ function renderRadar() {
         <span class="score" style="color:${col}">${c.score}</span></div>
       <div class="small muted">${esc(c.stage)} · mcap $${k(c.mcap)} · ${c.liq ? 'liq $' + k(c.liq) : 'courbe pump'} · ${time(c.t)}</div>
       <div class="tags">${c.reasons.map(x => `<span class="tag ok">${esc(x)}</span>`).join('')}${c.fails.map(x => `<span class="tag ko">${esc(x)}</span>`).join('')}</div>
-      <div class="small" style="margin-top:6px"><a href="${esc(p.url)}" target="_blank" rel="noopener">DexScreener ↗</a></div>
+      <div class="small" style="margin-top:6px"><a href="${esc(p.url)}" target="_blank" rel="noopener">DexScreener ↗</a> · <a href="https://rugcheck.xyz/tokens/${esc(c.mint)}" target="_blank" rel="noopener">RugCheck ↗</a></div>
     </div>`;
   }).join('');
 }
@@ -132,22 +165,84 @@ function renderJournal() {
     </div>`).join('') || '<p class="muted small">Pas encore de trade fermé.</p>';
 }
 
-// ------------------------------------------------------------------ wallet
-async function renderWallet() {
-  document.querySelectorAll('.seg button').forEach(b => b.classList.toggle('on', b.dataset.mode === settings.mode));
-  $('#modeHelp').innerHTML = settings.mode === 'live'
-    ? '⚠ <b>Mode réel</b> : le bot achète et vend avec les SOL du wallet bot ci-dessous.'
-    : 'Simulation : mêmes données live DexScreener et mêmes règles, avec un solde fictif. Teste ta stratégie ici avant de passer en réel.';
+function showPosition(id) {
+  const p = engine.positions.find(x => x.id === id);
+  if (!p) return;
+  addLog({ t: Date.now(), svc: 'tv', level: 'info', msg: `Graphique ${p.sym} ouvert` });
+  alertDlg(`${p.sym} · ${signed(p.pnlPct || 0, 1)}%`, `
+    <iframe class="chart" src="${esc(dexChartEmbed(p.pairAddress))}" title="Graphique ${esc(p.sym)}" loading="lazy"></iframe>
+    <p class="small muted">Graphique TradingView fourni par DexScreener · entrée ${p.entryPrice.toExponential(3)} SOL · plus haut ${signed((p.peakPrice / p.entryPrice - 1) * 100, 1)}%</p>
+    ${p.sells.map(s => `<div class="small">${time(s.t)} vendu ${s.pct}% → ${sol(s.sol)} (${esc(s.reason)})</div>`).join('')}
+    <div class="row"><a class="btn small" href="${esc(p.url)}" target="_blank" rel="noopener">DexScreener ↗</a>
+    <a class="btn small" href="https://rugcheck.xyz/tokens/${esc(p.mint)}" target="_blank" rel="noopener">RugCheck ↗</a></div>`);
+}
 
+let tvMounted = false;
+function mountTradingView() {
+  if (tvMounted) return;
+  tvMounted = true;
+  tradingViewWidget($('#tvWidget'), 'technical-analysis', {
+    interval: '15m', width: '100%', isTransparent: true, height: 400, symbol: 'BINANCE:SOLUSDT',
+    showIntervalTabs: true, displayMode: 'single', locale: 'fr', colorTheme: 'dark',
+  }).then(() => addLog({ t: Date.now(), svc: 'tv', level: 'ok', msg: 'Signaux techniques SOL/USDT chargés (15 min)' }))
+    .catch(e => { tvMounted = false; addLog({ t: Date.now(), svc: 'tv', level: 'err', msg: e.message }); });
+}
+
+// ------------------------------------------------------------------ wallet / Phantom
+async function doConnectPhantom() {
+  const addr = await connectPhantom();
+  phantomAddr = addr;
+  if (settings.phantomAddress !== addr) { settings.phantomAddress = addr; saveSettings(settings); }
+  svcStatus.phantom = { state: 'ok', detail: `Connecté · ${short(addr)}` };
+  addLog({ t: Date.now(), svc: 'phantom', level: 'ok', msg: `Phantom connecté : ${addr}` });
+  if (!engine?.running) buildEngine();
+  return addr;
+}
+
+async function renderWallet() {
+  document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === settings.mode));
+  document.querySelectorAll('#signerSeg button').forEach(b => b.classList.toggle('on', b.dataset.signer === settings.signer));
+  $('#modeHelp').innerHTML = settings.mode === 'live'
+    ? `⚠ <b>Mode réel</b> : le bot trade avec ${settings.signer === 'phantom' ? 'ton compte Phantom' : 'le wallet du bot'}.`
+    : 'Simulation : mêmes données live et mêmes règles, avec un solde fictif. Teste ta stratégie ici avant de passer en réel.';
+  $('#signerHelp').innerHTML = settings.signer === 'phantom'
+    ? 'Le bot trade directement depuis ton Phantom. <b>Phantom te demande de valider chaque achat et chaque vente</b> : garde l’app ouverte et réponds vite (les rugs vont vite). Fonctionne uniquement dans le navigateur de l’app Phantom.'
+    : 'Le bot signe tout seul avec son propre wallet (100 % automatique, le plus rapide). Tu l’alimentes depuis Phantom en 1 validation.';
+
+  const prov = phantomProvider();
+  const pa = phantomAddr || settings.phantomAddress;
+  $('#phantomBox').innerHTML = `<div class="card ph" style="--c:${SERVICES.phantom.color}">
+    <div class="row between"><b class="row">${svcChip('phantom')} Ton compte Phantom</b>
+      <span class="badge ${phantomAddr ? 'okb' : ''}">${phantomAddr ? 'connecté' : pa ? 'adresse liée' : 'non lié'}</span></div>
+    ${pa ? `<div class="addr" style="margin-top:8px">${esc(pa)}</div><p class="big" id="phBal" style="margin:10px 0 0;font-size:20px;font-weight:800">…</p>` : ''}
+    ${prov && !phantomAddr ? '<button class="btn primary wide" id="phConnect">Connecter Phantom</button>' : ''}
+    ${!prov ? `<p class="small muted">Pour connecter ton Phantom au bot, ouvre RugSniper dans le navigateur intégré de Phantom (onglet 🧭 de l’app Phantom). Tu peux aussi seulement coller ton adresse pour les retraits.</p>
+      <a class="btn primary wide center" href="${esc(openInPhantomLink())}">Ouvrir RugSniper dans Phantom</a>
+      <div class="row" style="margin-top:6px"><input id="phAddr" class="full" placeholder="Ou colle ton adresse Phantom" value="${esc(settings.phantomAddress)}" autocomplete="off" autocapitalize="off"><button class="btn small" id="phSave">OK</button></div>` : ''}
+  </div>`;
+  $('#phConnect') && ($('#phConnect').onclick = async () => { try { await doConnectPhantom(); renderWallet(); toast('Phantom connecté'); } catch (e) { toast(e.message); } });
+  $('#phSave') && ($('#phSave').onclick = () => {
+    const v = $('#phAddr').value.trim();
+    if (v && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v)) return toast('Adresse Solana invalide');
+    settings.phantomAddress = v; saveSettings(settings);
+    addLog({ t: Date.now(), svc: 'phantom', level: 'ok', msg: v ? `Adresse Phantom liée : ${v}` : 'Adresse Phantom retirée' });
+    renderWallet();
+  });
+  if (pa) new Rpc(settings.rpcUrl).solBalance(pa).then(b => { const el = $('#phBal'); if (el) el.textContent = `${b.toFixed(4)} SOL`; })
+    .catch(e => { const el = $('#phBal'); if (el) el.innerHTML = `<span class="small neg">${esc(e.message)}</span>`; });
+
+  renderBotWallet(prov, pa);
+}
+
+async function renderBotWallet(prov, pa) {
   const w = W.storedWallet();
   const box = $('#walletBox');
   if (!w) {
     box.innerHTML = `<div class="card">
       <b>Wallet du bot</b>
-      <p class="small muted">Phantom demande une validation manuelle pour chaque transaction : un bot automatique ne peut donc pas signer à travers l’app Phantom.
-      RugSniper utilise son propre wallet Solana, chiffré par ton PIN sur ce téléphone. Tu l’alimentes depuis Phantom et tu peux l’importer dans Phantom pour voir les trades.</p>
+      <p class="small muted">Pour le trading 100 % automatique, RugSniper utilise son propre wallet Solana, chiffré par ton PIN sur ce téléphone. Tu l’alimentes depuis Phantom et tu peux l’importer dans Phantom pour voir les trades.</p>
       <button class="btn primary wide" id="wNew">Créer un wallet bot (recommandé)</button>
-      <button class="btn wide" id="wImport">Importer une clé privée Phantom</button>
+      <button class="btn wide" id="wImport">Importer une clé privée</button>
     </div>`;
     $('#wNew').onclick = createWallet;
     $('#wImport').onclick = importWallet;
@@ -163,15 +258,16 @@ async function renderWallet() {
       ${keypair ? '' : '<button class="btn primary wide" id="wUnlock">Déverrouiller avec le PIN</button>'}
     </div>
     <div class="card">
-      <b>Alimenter depuis Phantom</b>
-      <p class="small muted">Ouvre Phantom avec un transfert prérempli vers le wallet du bot (Solana Pay). Tu peux aussi coller l’adresse dans Phantom → Envoyer → SOL.</p>
-      <div class="row"><input id="fundAmt" type="number" step="0.01" min="0" value="0.3" style="width:100px"> <span>SOL</span></div>
-      <a class="btn primary wide center" id="fundLink" href="#">👻 Envoyer depuis Phantom</a>
+      <b class="row">${svcChip('phantom')} Alimenter depuis Phantom</b>
+      <div class="row" style="margin-top:8px"><input id="fundAmt" type="number" step="0.01" min="0" value="0.3" style="width:100px"> <span>SOL</span></div>
+      ${prov && phantomAddr
+        ? '<button class="btn primary wide" id="fundPh">Envoyer depuis Phantom (1 validation)</button>'
+        : '<a class="btn primary wide center" id="fundLink" href="#">Envoyer depuis Phantom</a><p class="small muted">Ouvre Phantom avec le transfert prérempli (Solana Pay). Sinon : Phantom → Envoyer → SOL → colle l’adresse du bot.</p>'}
     </div>
     ${keypair ? `<div class="card">
-      <b>Retirer vers Phantom</b>
-      <input id="wdTo" class="full" placeholder="Ton adresse Phantom" style="margin-top:8px">
-      <div class="row" style="margin-top:8px"><input id="wdAmt" type="number" step="0.01" min="0" placeholder="SOL" style="width:110px">
+      <b class="row">${svcChip('phantom')} Retirer vers Phantom</b>
+      <input id="wdTo" class="full" placeholder="Ton adresse Phantom" value="${esc(pa || '')}" style="margin-top:8px">
+      <div class="row" style="margin-top:8px"><input id="wdAmt" type="text" inputmode="decimal" placeholder="SOL" style="width:110px">
         <button class="btn small" id="wdMax">Max</button></div>
       <button class="btn wide" id="wdGo">Retirer</button>
     </div>
@@ -180,15 +276,27 @@ async function renderWallet() {
       <p class="small muted">Phantom → Ajouter un compte → Importer une clé privée → colle cette clé. Tu verras les tokens achetés par le bot. Ne la partage jamais.</p>
       <button class="btn wide" id="wExport">Afficher la clé privée</button>
     </div>` : ''}
-    <div class="card warnbox small">Ne mets sur le wallet bot que ce que tu acceptes de perdre. Les memecoins peuvent tomber à zéro en quelques secondes.</div>
-    <button class="btn danger wide" id="wForget">Supprimer le wallet de ce téléphone</button>`;
+    <div class="card warnbox small">Ne mets sur le wallet que ce que tu acceptes de perdre. Les memecoins peuvent tomber à zéro en quelques secondes.</div>
+    <button class="btn danger wide" id="wForget">Supprimer le wallet bot de ce téléphone</button>`;
 
   $('#wCopy').onclick = () => { navigator.clipboard?.writeText(addr); toast('Adresse copiée'); };
-  const setFund = () => { $('#fundLink').href = `solana:${addr}?amount=${encodeURIComponent($('#fundAmt').value || '0')}&label=RugSniper&message=${encodeURIComponent('Alimentation bot')}`; };
-  $('#fundAmt').oninput = setFund; setFund();
+  const amt = () => parseFloat($('#fundAmt').value || '0');
+  if ($('#fundLink')) {
+    const setFund = () => { $('#fundLink').href = `solana:${addr}?amount=${encodeURIComponent(amt() || 0)}&label=RugSniper&message=${encodeURIComponent('Alimentation bot')}`; };
+    $('#fundAmt').oninput = setFund; setFund();
+    $('#fundLink').addEventListener('click', () => addLog({ t: Date.now(), svc: 'phantom', level: 'info', msg: `Ouverture de Phantom : envoi de ${amt()} SOL vers le bot` }));
+  }
+  if ($('#fundPh')) $('#fundPh').onclick = async () => {
+    try {
+      addLog({ t: Date.now(), svc: 'phantom', level: 'warn', msg: `Valide l’envoi de ${amt()} SOL vers le bot dans Phantom…` });
+      const sig = await fundFromPhantom(phantomProvider(), settings.rpcUrl, phantomAddr, addr, amt());
+      addLog({ t: Date.now(), svc: 'phantom', level: 'ok', msg: `${amt()} SOL envoyés au bot (${sig.slice(0, 10)}…)` });
+      toast('Wallet bot alimenté ✓'); renderWallet(); engine.refreshBalance();
+    } catch (e) { addLog({ t: Date.now(), svc: 'phantom', level: 'err', msg: `Envoi refusé/échoué : ${e.message}` }); toast(e.message); }
+  };
   if (!keypair) $('#wUnlock').onclick = unlock;
   else {
-    $('#wdMax').onclick = () => { $('#wdAmt').value = 'max'; $('#wdAmt').type = 'text'; };
+    $('#wdMax').onclick = () => { $('#wdAmt').value = 'max'; };
     $('#wdGo').onclick = withdraw;
     $('#wExport').onclick = () => alertDlg('Clé privée du wallet bot', `<div class="addr">${esc(W.exportSecret(keypair))}</div>
       <button type="button" class="btn wide" onclick="navigator.clipboard.writeText(this.previousElementSibling.textContent)">Copier</button>`);
@@ -196,7 +304,7 @@ async function renderWallet() {
   $('#wForget').onclick = async () => {
     const ok = await confirmDlg('Supprimer le wallet ?', 'Sans sauvegarde de la clé privée, les fonds restants seront PERDUS. Retire d’abord vers Phantom.');
     if (!ok) return;
-    W.forgetWallet(); keypair = null; setMode('paper'); renderWallet();
+    W.forgetWallet(); keypair = null; if (settings.signer === 'bot') await setMode('paper'); buildEngine(); renderWallet();
   };
   try {
     const b = await new Rpc(settings.rpcUrl).solBalance(addr);
@@ -218,7 +326,7 @@ async function createWallet() {
 
 async function importWallet() {
   const f = await formDlg('Importer une clé privée', `
-    <p class="small muted">Phantom → Paramètres → ton compte → Afficher la clé privée. Conseil : crée un compte Phantom dédié au bot.</p>
+    <p class="small muted">Conseil : crée un compte Phantom dédié au bot plutôt que d’importer ton compte principal.</p>
     <textarea name="sk" rows="3" required placeholder="Clé privée base58"></textarea>
     <input name="pin" type="password" inputmode="numeric" class="full" placeholder="PIN (4+ caractères)" required minlength="4" style="margin-top:8px">`, 'Importer');
   if (!f) return;
@@ -238,26 +346,44 @@ async function unlock() {
 
 async function withdraw() {
   const to = $('#wdTo').value.trim();
-  const v = $('#wdAmt').value.trim();
+  const v = $('#wdAmt').value.trim().replace(',', '.');
   const amt = v === 'max' ? 'max' : parseFloat(v);
   if (!to || !(amt === 'max' || amt > 0)) return toast('Adresse et montant requis');
   if (engine.running) return toast('Arrête le bot avant de retirer');
   if (!await confirmDlg('Confirmer le retrait', `Envoyer ${amt === 'max' ? 'tout le solde' : amt + ' SOL'} vers ${esc(to)} ?`)) return;
   try {
     const sig = await new LiveTrader(settings, keypair).withdraw(to, amt);
-    toast('Retrait envoyé ✓'); logs.unshift({ t: Date.now(), msg: `Retrait ${amt} SOL → ${to.slice(0, 6)}… (${sig.slice(0, 10)}…)`, level: 'ok' }); renderLog(); renderWallet();
+    toast('Retrait envoyé ✓');
+    addLog({ t: Date.now(), svc: 'phantom', level: 'ok', msg: `Retrait ${amt} SOL → Phantom ${short(to)} (${sig.slice(0, 10)}…)` });
+    renderWallet();
   } catch (e) { toast(e.message); }
+}
+
+async function setSigner(signer) {
+  if (signer === settings.signer) return;
+  if (engine.running) return toast('Arrête le bot avant de changer');
+  if (signer === 'phantom' && !phantomProvider()) {
+    toast('Ouvre RugSniper dans le navigateur de Phantom pour trader depuis Phantom');
+    return;
+  }
+  if (signer === 'phantom' && !phantomAddr) { try { await doConnectPhantom(); } catch (e) { return toast(e.message); } }
+  settings.signer = signer; saveSettings(settings);
+  buildEngine(); renderWallet();
 }
 
 async function setMode(mode) {
   if (mode === settings.mode) return;
   if (engine.running) { toast('Arrête le bot avant de changer de mode'); return; }
   if (mode === 'live') {
-    if (!W.storedWallet()) { toast('Crée ou importe d’abord le wallet bot'); return; }
-    if (!keypair) await unlock();
-    if (!keypair) return;
+    if (settings.signer === 'bot') {
+      if (!W.storedWallet()) { toast('Crée ou importe d’abord le wallet bot'); return; }
+      if (!keypair) await unlock();
+      if (!keypair) return;
+    } else if (!phantomAddr) {
+      try { await doConnectPhantom(); } catch (e) { toast(e.message); return; }
+    }
     const ok = await confirmDlg('Passer en trading RÉEL ?',
-      `Le bot achètera automatiquement ${settings.tradeSol} SOL par trade (max ${settings.maxPositions} positions, coupe-circuit à -${settings.dailyLossLimitSol} SOL/jour). Les memecoins sont extrêmement risqués.`);
+      `Le bot achètera automatiquement ${settings.tradeSol} SOL par trade depuis ${settings.signer === 'phantom' ? 'ton Phantom' : 'le wallet du bot'} (max ${settings.maxPositions} positions, coupe-circuit à -${settings.dailyLossLimitSol} SOL/jour). Les memecoins sont extrêmement risqués.`);
     if (!ok) return;
   }
   settings.mode = mode; saveSettings(settings);
@@ -311,23 +437,63 @@ function switchTab(name) {
   window.scrollTo(0, 0);
 }
 
+// ------------------------------------------------------------------ installation
+function installHelp() {
+  const ua = navigator.userAgent;
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const inApp = /TikTok|musical_ly|Bytedance|Instagram|FBAN|FBAV|Snapchat|Line\//i.test(ua);
+  const card = $('#installCard');
+  if (standalone || phantomProvider()) return;
+  if (inApp) {
+    card.hidden = false;
+    $('#installText').innerHTML = 'Tu es dans le navigateur d’une autre app (TikTok, Instagram…) : l’installation y est impossible. Touche <b>⋯</b> puis <b>Ouvrir dans le navigateur</b> (Safari sur iPhone, Chrome sur Android).';
+    $('#installBtn').hidden = true;
+  } else if (ios) {
+    card.hidden = false;
+    $('#installText').innerHTML = 'Sur iPhone : dans <b>Safari</b>, touche le bouton <b>Partager</b> <span class="ios-share">⬆</span> puis <b>« Sur l’écran d’accueil »</b> et <b>Ajouter</b>. RugSniper apparaît comme une app.';
+    $('#installBtn').hidden = true;
+  }
+}
+
 // ------------------------------------------------------------------ init
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
-document.querySelectorAll('.seg button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+document.querySelectorAll('#signerSeg button').forEach(b => b.onclick = () => setSigner(b.dataset.signer));
 $('#toggleBot').onclick = toggleBot;
 $('#panic').onclick = async () => { if (await confirmDlg('Tout vendre ?', 'Vendre immédiatement toutes les positions ouvertes.')) engine.panicSellAll(); };
 $('#saveSettings').onclick = saveSettingsFromForm;
-$('#resetSettings').onclick = () => { if (engine.running) return toast('Arrête le bot d’abord'); settings = { ...DEFAULTS, mode: settings.mode }; saveSettings(settings); renderSettings(); buildEngine(); toast('Valeurs par défaut restaurées'); };
+$('#resetSettings').onclick = () => { if (engine.running) return toast('Arrête le bot d’abord'); settings = { ...DEFAULTS, mode: settings.mode, signer: settings.signer, phantomAddress: settings.phantomAddress }; saveSettings(settings); renderSettings(); buildEngine(); toast('Valeurs par défaut restaurées'); };
 $('#resetPaper').onclick = () => { if (engine.running) return toast('Arrête le bot d’abord'); engine.resetPaper(); engine.makeTrader(); render(); toast('Simulation réinitialisée'); };
+$('#strip').addEventListener('click', e => {
+  const b = e.target.closest('[data-svc]');
+  if (!b) return;
+  logFilter = logFilter === b.dataset.svc ? null : b.dataset.svc;
+  renderLog();
+});
+$('#reconnect').onclick = () => startConnect();
+$('#tvDetails').addEventListener('toggle', e => e.target.open && mountTradingView());
 
-// Installation PWA
 let installEvt;
-window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('#installCard').hidden = false; });
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('#installCard').hidden = false; $('#installBtn').hidden = false; });
 $('#installBtn').onclick = async () => { installEvt?.prompt(); await installEvt?.userChoice; $('#installCard').hidden = true; };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
-// En mode réel au démarrage, on revient en simulation tant que le wallet n'est pas déverrouillé.
+// En mode réel au démarrage, on revient en simulation tant que rien n'est déverrouillé.
 if (settings.mode === 'live') { settings.mode = 'paper'; saveSettings(settings); }
+if (settings.signer === 'phantom' && !phantomProvider()) { settings.signer = 'bot'; saveSettings(settings); }
+
+function startConnect() {
+  return runConnectScreen({
+    settings,
+    onAddress: addr => { phantomAddr = addr; if (settings.phantomAddress !== addr) { settings.phantomAddress = addr; saveSettings(settings); } },
+    onLog: addLog,
+    onConnectPhantom: doConnectPhantom,
+  }).then(() => { if (!engine?.running) buildEngine(); renderLog(); });
+}
+
 buildEngine();
 renderLog();
+installHelp();
+startConnect();
 setInterval(() => engine && render(), 5000);

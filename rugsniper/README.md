@@ -12,7 +12,9 @@ L’idée « sniper les rugs » : entrer tôt sur les tokens qui ont du flux ach
 
 ## Installation sur le téléphone
 
-1. Ouvre **https://n2k754.github.io/web/** dans Chrome (Android) ou Safari (iPhone).
+1. Ouvre le lien dans **Safari** (iPhone) ou **Chrome** (Android) — pas dans TikTok/Instagram :
+   - tout de suite : **https://raw.githack.com/n2k754/web/claude/adoring-wright-3zpgtz/docs/index.html**
+   - ou, après activation de GitHub Pages (Settings → Pages → branche `claude/adoring-wright-3zpgtz`, dossier `/docs`) : **https://n2k754.github.io/web/**
 2. Android : bouton **📲 Installer** dans l’app, ou menu ⋮ → *Installer l’application*.
    iPhone : bouton Partager → *Sur l’écran d’accueil*.
 3. L’icône RugSniper apparaît sur ton écran d’accueil.
@@ -25,9 +27,22 @@ L’idée « sniper les rugs » : entrer tôt sur les tokens qui ont du flux ach
 4. **Alimenter depuis Phantom** : le bouton ouvre Phantom avec un transfert prérempli (Solana Pay).
 5. Passe en mode **Réel**, puis **▶ Démarrer le bot**. Le bot trade dès qu’il y a des fonds au-dessus de la réserve.
 
+## Écran « Connexion de ton bot » et journal par service
+
+Au lancement, l’app teste réellement chaque service et affiche le résultat :
+
+| Service | Ce que l’app fait avec |
+|---|---|
+| **DexScreener** | scan des nouveaux tokens toutes les 10 s, prix des positions toutes les 3 s |
+| **RugCheck** | rapport de risque (`api.rugcheck.xyz`) avant chaque achat : rejet si score trop haut ou risque critique |
+| **Phantom** | connexion de ton compte (navigateur Phantom), solde, envoi de SOL vers le bot, retraits, ou signature directe des trades |
+| **TradingView** | signaux techniques SOL/USDT et graphiques des positions (moteur TradingView de DexScreener) |
+
+Sur l’onglet Bot, touche une tuile de service pour voir uniquement ses actions.
+
 ## Pourquoi pas directement Phantom ou TradingView ?
 
-- **Phantom** demande une validation manuelle pour *chaque* transaction : impossible à automatiser. RugSniper utilise donc son propre wallet. Tu l’alimentes et tu le vides depuis Phantom, et tu peux **l’importer dans Phantom** (*Ajouter un compte → Importer une clé privée*) pour y voir les trades du bot.
+- **Phantom** demande une validation manuelle pour *chaque* transaction. Deux choix dans l’onglet Wallet : **« Mon Phantom »** (ouvre RugSniper dans le navigateur intégré de Phantom ; le bot prépare les trades et tu les valides) ou **« Wallet bot »** (100 % automatique, recommandé pour sniper). Tu l’alimentes et tu le vides depuis Phantom, et tu peux **l’importer dans Phantom** (*Ajouter un compte → Importer une clé privée*) pour y voir les trades du bot.
 - **TradingView** sert aux graphiques et aux alertes. Il ne peut pas exécuter de swaps sur les DEX Solana : il n’est pas plus rapide. Le plus rapide est la signature locale + Jupiter + priority fees, ce que fait l’app.
 - **L’app DexScreener** du téléphone n’expose pas ses données aux autres apps. RugSniper lit directement l’API DexScreener (mêmes données). Chaque token a un lien qui ouvre l’app DexScreener.
 

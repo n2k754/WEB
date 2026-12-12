@@ -5,6 +5,8 @@ export const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 export const DEFAULTS = {
   // --- Mode ---
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
+  signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
+  phantomAddress: '',         // ton adresse Phantom (destination des retraits, suivi du solde)
   paperStartSol: 1,
 
   // --- Réseau ---
@@ -45,6 +47,10 @@ export const DEFAULTS = {
   top10MaxPct: 30,
   topHolderMaxPct: 10,
   rejectIfCheckFails: true,
+  useRugcheck: true,          // rapport RugCheck.xyz avant chaque achat
+  rugcheckMaxScore: 50,       // score de risque normalisé max (0 = sûr, 100 = très risqué)
+  rugcheckRejectCritical: true, // rejeter si risque critique (freeze, mint, LP non verrouillée, holders…)
+  rugcheckRequired: false,    // rejeter si RugCheck ne répond pas
 
   // --- Sorties ---
   stopLossPct: 25,
@@ -78,6 +84,7 @@ export function saveSettings(s) {
 // Description des champs pour générer le formulaire de réglages.
 export const FIELDS = [
   ['Réseau', [
+    ['phantomAddress', 'Ton adresse Phantom', 'text'],
     ['rpcUrl', 'RPC Solana (Helius/QuickNode conseillé)', 'text'],
     ['jupiterBase', 'API Jupiter', 'text'],
     ['jupiterApiKey', 'Clé API Jupiter (optionnel)', 'text'],
@@ -114,6 +121,12 @@ export const FIELDS = [
     ['top10MaxPct', 'Top 10 holders max (%)', 'num'],
     ['topHolderMaxPct', 'Plus gros holder max (%)', 'num'],
     ['rejectIfCheckFails', 'Rejeter si vérif impossible', 'bool'],
+  ]],
+  ['RugCheck', [
+    ['useRugcheck', 'Analyser chaque token avec RugCheck', 'bool'],
+    ['rugcheckMaxScore', 'Score de risque max (0-100)', 'num'],
+    ['rugcheckRejectCritical', 'Rejeter les risques critiques', 'bool'],
+    ['rugcheckRequired', 'Rejeter si RugCheck ne répond pas', 'bool'],
   ]],
   ['Sorties', [
     ['stopLossPct', 'Stop loss (%)', 'num'],
