@@ -2,3 +2,6 @@
 # fichiers de travail des skills Day Trader
 /trader/
 __pycache__/
+
+# Skill personnel (lien vers le journal privé) : installé en local, jamais publié
+/.claude/skills/strategie-double-structure/
