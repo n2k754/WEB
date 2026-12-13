@@ -294,6 +294,7 @@ function render() {
   renderMission();
   renderBtc();
   renderStocks();
+  renderDs();
   // journal
   const lv = l => (l.level === 'ok' ? 'ok' : l.level === 'err' || l.level === 'error' ? 'err' : l.level === 'warn' ? 'warn' : '');
   $('#log').html = S.logs.map(l => `<div class="${lv(l)}"><span class="muted">${hhmm(l.t)}</span><span class="svc">${esc(l.svc)}</span><span>${esc(l.msg)}${l.n > 1 ? ` <span class="rep">×${l.n}</span>` : ''}</span></div>`).join('');
@@ -402,6 +403,37 @@ function renderBtc() {
   $('#btcGaps').html = '<small class="muted">Écart max entre marchés au fil du temps (%) · meilleurs écarts « acheter ici → vendre là » :</small>' + (d.gaps.length ? d.gaps.map(g => `<div class="gap${g.covers ? ' hot' : ''}">${g.covers ? '⚡' : '·'} ${esc(g.buy.name)} ${usd2(g.buy.price)} → ${esc(g.sell.name)} ${usd2(g.sell.price)} · écart ${pct(g.grossPct, 3)} · après frais <b>${pct(g.netPct, 3)}</b>${g.bridge ? ' · bridge entre chaînes' : ''}${g.fresh ? '' : ' · donnée ancienne'}</div>`).join('') : '<small class="muted">Aucun écart notable.</small>');
   $('#btcMarkets').html = d.markets.map(m => `<div><span><a href="${link(m.url)}" target="_blank" rel="noopener">${esc(m.name)}</a> <span class="muted">${esc(m.pair)}</span></span><span>${usd2(m.price)}</span><span class="${Math.abs(m.devPct) > 0.1 ? 'neg' : 'muted'}">${pct(m.devPct, 2)}</span></div>`).join('');
 }
+// ------------------------------------------------------------------ Forex · Double Structure
+const dsOpen = new Set();
+const dsTag = d => ({ 'VALIDÉ': 'achat', 'À ATTENDRE': 'attente', 'INVALIDÉ': 'refus' }[d] || '');
+const px = x => (x == null ? '—' : String(+(+x).toPrecision(6)));
+function renderDs() {
+  const X = S.ds;
+  $('#pDs').hidden = !X || !X.on;
+  if (!X || !X.on) return;
+  const sim = X.sim;
+  $('#dsChip').textContent = X.running ? '● LECTURE…' : X.err ? '○ DONNÉES INDISPONIBLES' : `● ${X.tfLabel} · ${X.pairsN} PAIRES`;
+  $('#dsHead').html = [
+    `<span>UNITÉ DE TEMPS <b>${esc(X.tfLabel)}</b></span>`,
+    `<span>DERNIÈRE LECTURE <b>${X.lastRun ? hhmm(X.lastRun) : '—'}</b> · relue à chaque clôture</span>`,
+    `<span>JOURNAL SIMULÉ <b class="${sim.sumR >= 0 ? 'pos' : 'neg'}">${sim.sumR >= 0 ? '+' : ''}${fmt(sim.sumR, 2)} R</b> · ${sim.wins}/${sim.n} gagnants · ${sim.open} en cours · capital ${fmt(sim.equity, 2)} / ${fmt(sim.capital, 0)}</span>`,
+    sim.caps.ok ? '' : `<span class="warn">${esc(sim.caps.why)}</span>`,
+    X.err ? `<span class="warn">⚠ ${esc(X.err)}</span>` : '',
+  ].join('');
+  const icon = ok => (ok === true ? '<span class="v1">✓</span>' : ok === false ? '<span class="v-1">✗</span>' : '<span class="muted">?</span>');
+  $('#dsRows').html = X.rows.length ? X.rows.map(r => `<div class="dec" data-ds="${esc(r.pair)}">
+      <div class="hd"><span><span class="tag ${dsTag(r.decision)}">${esc(r.decision)}</span> <b class="t">${esc(r.pair)}</b> ${r.side ? `<small class="muted">${esc(r.side)}</small>` : ''}</span><small class="muted">${px(r.price)} · <a href="${esc(r.tv)}" target="_blank" rel="noopener">TradingView ↗</a></small></div>
+      <div class="ck"><span></span><span class="muted">${r.shape ? esc(r.shape) : 'Verdict'}</span><span title="${esc(r.why)}">${esc(r.why || '')}${r.zoneHi != null ? ` · zone ${px(r.zoneLo)}–${px(r.zoneHi)}` : ''}${r.entry != null ? ` · entrée ${px(r.entry)} SL ${px(r.sl)} TP ${px(r.tp)} · ratio ${r.rr}` : r.rr != null && r.decision === 'À ATTENDRE' ? ` · SL ${px(r.sl)} TP ${px(r.tp)} · ratio estimé ${r.rr}` : ''}</span></div>
+      ${dsOpen.has(r.pair) ? r.checks.map(c => `<div class="ck">${icon(c.ok)}<span>${esc(c.k)}</span><span title="${esc(c.txt)}">${esc(c.txt)}</span></div>`).join('') : ''}</div>`).join('')
+    : '<small class="muted">Première lecture en cours (une paire toutes les ~1 s). Le Forex est fermé le week-end : les verdicts restent ceux de la dernière bougie.</small>';
+  const sigs = X.signals.map(x => `<div class="st-w"><b>${esc(x.pair)}</b><span title="${esc(x.note)}">${esc(x.side)} ${esc(x.tf >= 60 ? 'H' + x.tf / 60 : 'M' + x.tf)} · ${new Date(x.t).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · entrée ${px(x.entry)} SL ${px(x.sl)} TP ${px(x.tp)} · ${x.riskPips} pips${x.taken ? '' : ` · ${esc(x.note)}`}</span><span>${x.rr} R</span></div>`);
+  const tr = sim.trades.map(t => `<div class="st-w"><b>${esc(t.pair)}</b><span>${esc(t.side)} · ${t.status === 'open' ? 'en cours' : t.status === 'tp' ? 'objectif atteint' : 'stop touché'} · risque ${fmt(t.riskUsd, 2)}</span><span class="${t.R == null ? '' : t.R >= 0 ? 'pos' : 'neg'}">${t.R == null ? '…' : `${t.R >= 0 ? '+' : ''}${t.R} R`}</span></div>`);
+  $('#dsSim').html = [...sigs, ...(tr.length ? ['<div class="st-sub">TRADES SIMULÉS</div>', ...tr] : [])].join('') || '<small class="muted">Aucun setup validé pour l’instant. La méthode est sélective : la plupart des graphiques finissent en « À ATTENDRE » ou « INVALIDÉ ».</small>';
+}
+$('#dsRows').addEventListener('click', e => { if (e.target.closest('a')) return; const p = e.target.closest('[data-ds]')?.dataset.ds; if (!p) return; dsOpen.has(p) ? dsOpen.delete(p) : dsOpen.add(p); renderDs(); });
+$('#dsScan').onclick = () => act('dsScan', {}, 'Paires relues');
+$('#dsReset').onclick = () => { if (confirm('Remettre le journal simulé Double Structure à zéro ?')) act('dsResetSim', {}, 'Journal remis à zéro'); };
+
 // ------------------------------------------------------------------ actions US
 const usdS = n => (n == null ? '—' : `${n < 0 ? '−' : ''}$${fmt(Math.abs(n), 2)}`);
 function renderStocks() {

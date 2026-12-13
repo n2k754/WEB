@@ -26,6 +26,7 @@ const { computeMission } = await import('../src/mission.js');
 const { goLiveCheck } = await import('../src/golive.js');
 const { Feeds } = await import('./feeds.js');
 const { StockEngine, STOCK_DEFAULTS, STOCK_FIELDS } = await import('../src/stocks/engine.js');
+const { DSWatch, DS_DEFAULTS, DS_FIELDS } = await import('../src/dstruct/watch.js');
 
 // ------------------------------------------------------------------ réglages PC
 const DESKTOP_DEFAULTS = {
@@ -35,12 +36,13 @@ const DESKTOP_DEFAULTS = {
   useNarratives: true,
   narrativeMaxBonus: 15,
   ...STOCK_DEFAULTS,       // day trader actions US (PC seulement)
+  ...DS_DEFAULTS,          // stratégie Double Structure sur le Forex (analyse et journal simulé)
 };
 const DESKTOP_FIELDS = [['PC : carte & narratives', [
   ['radarMax', 'Tokens affichés sur la carte', 'num'],
   ['useNarratives', 'Bonus narratives & actualité', 'bool'],
   ['narrativeMaxBonus', 'Bonus narrative max (points)', 'num'],
-]], STOCK_FIELDS];
+]], STOCK_FIELDS, DS_FIELDS];
 let settings = { ...loadSettings() };
 // Première ouverture sur PC : valeurs PC (plus de tokens en même temps que sur le téléphone). Ensuite, tes réglages priment.
 if (!settings.desktopInit) { Object.assign(settings, DESKTOP_DEFAULTS); settings.desktopInit = 1; }
@@ -106,6 +108,10 @@ const syncStocks = () => {
   stocks.s = settings; stocks.keys = alpacaKeys();
   if (settings.stocksOn !== false && !process.env.RUGSNIPER_OFFLINE) stocks.start(); else stocks.stop();
 };
+
+// Stratégie Double Structure sur le Forex : analyse à chaque clôture, signaux et journal simulé (aucun ordre Forex)
+const ds = new DSWatch({ settings, log: (m, l) => addLog(m, l, 'forex') });
+const syncDs = () => { ds.s = settings; if (settings.dsOn !== false && !process.env.RUGSNIPER_OFFLINE) { ds.start(); ds.tick().catch(() => {}); } else ds.stop(); };
 
 // Bitcoin en direct sur 50+ marchés (affichage et détection des écarts seulement)
 const btc = new BtcWatch({ log: m => addLog(m, 'warn') });
@@ -204,6 +210,7 @@ function snapshot() {
     mission: mission(),
     golive: golive(),
     stocks: stocks.snapshot(),
+    ds: ds.snapshot(),
     btc: settings.btcMarkets === false ? null : { status: btc.status, data: btc.data && { ...btc.data, markets: btc.data.markets.slice(0, 40) }, history: btc.history.slice(-120) },
     capital: { slots: engine.maxSlots(), minStake: minStakeSol(settings), roundTrip: roundTripCostSol(settings), maxFeePct: settings.maxFeePct },
     tracker: tracker(),
@@ -229,8 +236,10 @@ const actions = {
       if (['mode', 'signer', 'settingsVersion', 'stocksBroker'].includes(k)) continue;   // stocksBroker : bouton dédié (confirmation pour le réel)
       settings[k] = typeof DEFAULTS[k] === 'number' || typeof DESKTOP_DEFAULTS[k] === 'number' ? Number(v) : typeof (DEFAULTS[k] ?? DESKTOP_DEFAULTS[k]) === 'boolean' ? !!v : String(v);
     }
-    saveSettings(settings); buildEngine(); syncBtc(); syncStocks();
+    saveSettings(settings); buildEngine(); syncBtc(); syncStocks(); syncDs();
   },
+  async dsScan() { await ds.tick(true); },
+  async dsResetSim() { ds.resetSim(); },
   async resetPaper() { if (engine.running) throw new Error('Arrête le bot d’abord'); engine.resetPaper(); engine.makeTrader(); series.equity = []; },
   async missionReset() { engine.missionReset(); },
   async alpacaKeys({ keyId, secret }) {
@@ -347,6 +356,7 @@ server.listen(PORT, '127.0.0.1', async () => {
   feeds.start();
   syncBtc();
   syncStocks();
+  syncDs();
   await sample();
   if (settings.autoStart && !process.env.RUGSNIPER_NO_AUTOSTART) {
     actions.start().then(() => addLog('Démarrage automatique', 'ok')).catch(e => addLog(`Démarrage auto en attente : ${e.message}`, 'warn'));

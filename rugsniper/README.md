@@ -208,6 +208,20 @@ Les clés Alpaca restent sur ton PC (`rugsniper/data/alpaca.json`, ou les variab
 - Les chiffres du Time Machine viennent du passé de l'action : ce n'est pas une prédiction. Une annonce de résultats, une nouvelle ou une suspension peuvent tout changer.
 - Les données viennent de Yahoo Finance (non officiel, peut avoir du retard) ou d'Alpaca (flux IEX gratuit).
 
+## Forex · stratégie Double Structure (version PC, analyse seulement)
+
+Le bot applique automatiquement la checklist « Double Structure » (swing Forex, d'après la vidéo publique de Benjamin Deleuze) sur 16 paires, à chaque clôture de bougie (H1 par défaut, de 30 min à 4 h) :
+
+1. structure 1 : tendance nette (sommets descendants ou creux montants) et sa ligne, qui doit coller au prix ;
+2. structure 2 : consolidation, double creux/sommet ou épaule-tête-épaule, détachée ou 2-en-1 ;
+3. zone psychologique calée sur les impacts les plus récents, sans clôture au-delà ;
+4. EMA 100 du bon côté, clôture franche hors de la zone entre 8 h et 21 h (Paris), sans réintégration ;
+5. SL selon Dow, TP sur la clôture du début de la ligne de structure 1, ratio initial ≥ 2,5.
+
+Verdicts : VALIDÉ, À ATTENDRE (avec le niveau de déclenchement), INVALIDÉ, INDÉTERMINABLE, avec la checklist de chaque paire et un lien TradingView. Chaque signal validé est suivi dans un **journal simulé** (1 % par trade, plafonds 2 % / jour, 4 % / semaine, 12 % / mois), en R.
+
+Le bot **ne passe aucun ordre Forex** : la méthode est une méthode d'analyse. Actualités, spread et swap restent à vérifier par toi. Données : Yahoo Finance (gratuites, H2/H4 regroupées depuis H1). Réglages : groupe « Double Structure · Forex ».
+
 ## Contrôle avant le réel
 
 Avant de passer en argent réel, le bot vérifie ce que la simulation prouve vraiment. Le contrôle est affiché dans le panneau Mission, dans l'onglet Wallet et dans la confirmation du mode réel :
