@@ -25,6 +25,7 @@ body {
 .actions { display: flex; gap: 8px; align-items: center; }
 .clock { font: 600 13px var(--mono); color: var(--muted); }
 .btn { font: 700 12px var(--mono); letter-spacing: .04em; padding: 9px 14px; border-radius: 9px; border: 1px solid var(--line); background: #11142a; color: var(--text); cursor: pointer; }
+a.btn { text-decoration: none; display: inline-block; }
 .btn:hover { border-color: rgba(255, 255, 255, .25); }
 .btn.go { background: var(--green); color: #031a0c; border: 0; box-shadow: 0 0 18px rgba(43, 255, 136, .45); }
 .btn.stop { background: var(--red); color: #fff; border: 0; box-shadow: 0 0 18px rgba(255, 59, 107, .45); }

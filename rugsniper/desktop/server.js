@@ -13,7 +13,7 @@ mkdirSync(DATA, { recursive: true });
 installStorage(join(DATA, 'storage.json'));
 
 // Imports après le stockage : le moteur partagé lit localStorage.
-const { loadSettings, saveSettings, DEFAULTS, FIELDS } = await import('../src/config.js');
+const { loadSettings, saveSettings, DEFAULTS, FIELDS, CHAINS } = await import('../src/config.js');
 const { Engine } = await import('../src/engine.js');
 const { keypairSigner, LiveTrader, Rpc } = await import('../src/trader.js');
 const { fetchPairs, solUsd, configureRate } = await import('../src/dex.js');
@@ -30,6 +30,7 @@ const { DSWatch, DS_DEFAULTS, DS_FIELDS } = await import('../src/dstruct/watch.j
 
 // ------------------------------------------------------------------ réglages PC
 const DESKTOP_DEFAULTS = {
+  market: 'sol',           // marché choisi dans la vue « cerveau » : sol | multi | stocks | forex
   watchMax: 1200,          // tokens suivis en même temps (le téléphone : 500)
   scanBatch: 240,          // tokens ré-analysés par cycle (8 requêtes DexScreener, dans la limite de 300/min)
   radarMax: 220,           // tokens affichés sur la carte de liquidité
@@ -215,6 +216,7 @@ function snapshot() {
     capital: { slots: engine.maxSlots(), minStake: minStakeSol(settings), roundTrip: roundTripCostSol(settings), maxFeePct: settings.maxFeePct },
     tracker: tracker(),
     wallet: { exists: !!w, pubkey: w?.pubkey || null, unlocked: !!keypair, remembered: existsSync(KEEP) },
+    market: { id: settings.market, on: marketOn() },
     settings,
     fields: [...DESKTOP_FIELDS, ...FIELDS],
   };
@@ -233,7 +235,7 @@ const actions = {
   async settings({ values }) {
     for (const [k, v] of Object.entries(values || {})) {
       if (!(k in DEFAULTS) && !(k in DESKTOP_DEFAULTS)) continue;
-      if (['mode', 'signer', 'settingsVersion', 'stocksBroker'].includes(k)) continue;   // stocksBroker : bouton dédié (confirmation pour le réel)
+      if (['mode', 'signer', 'settingsVersion', 'stocksBroker', 'market'].includes(k)) continue;   // stocksBroker : bouton dédié (confirmation pour le réel)
       settings[k] = typeof DEFAULTS[k] === 'number' || typeof DESKTOP_DEFAULTS[k] === 'number' ? Number(v) : typeof (DEFAULTS[k] ?? DESKTOP_DEFAULTS[k]) === 'boolean' ? !!v : String(v);
     }
     saveSettings(settings); buildEngine(); syncBtc(); syncStocks(); syncDs();
@@ -294,6 +296,35 @@ const actions = {
   },
   async refreshNews() { await feeds.refreshNews(); feeds.updateNarratives(engine.radar.map(r => r.pair)); },
 };
+// Vue « cerveau » : un seul marché à la fois. Changer de marché arrête les autres moteurs
+// (les positions memecoins déjà ouvertes restent surveillées et vendues selon les règles).
+const MARKETS = ['sol', 'multi', 'stocks', 'forex'];
+const isCrypto = m => m === 'sol' || m === 'multi';
+function marketOn() {
+  const m = settings.market;
+  return isCrypto(m) ? engine.running : m === 'stocks' ? settings.stocksOn !== false : settings.dsOn !== false;
+}
+Object.assign(actions, {
+  async market({ id }) {
+    if (!MARKETS.includes(id)) throw new Error('Marché inconnu');
+    if (id === settings.market) return;
+    const wasOn = marketOn();
+    engine.stop('changement de marché');
+    settings.stocksOn = false; settings.dsOn = false;
+    if (isCrypto(id)) for (const c of CHAINS) settings[`chain_${c.id}`] = id === 'multi' || c.id === 'solana';
+    settings.market = id;
+    saveSettings(settings); buildEngine(); syncStocks(); syncDs();
+    addLog(`Marché choisi : ${{ sol: 'memecoins Solana', multi: 'memecoins multi-chaînes', stocks: 'actions US', forex: 'Forex (Double Structure)' }[id]}`, 'ok');
+    if (wasOn) await actions.power({ on: true }).catch(e => addLog(`Démarrage en attente : ${e.message}`, 'warn'));
+  },
+  async power({ on }) {
+    const m = settings.market;
+    if (isCrypto(m)) return on ? actions.start() : actions.stop();
+    if (m === 'stocks') settings.stocksOn = !!on; else settings.dsOn = !!on;
+    saveSettings(settings); syncStocks(); syncDs();
+  },
+});
+
 function remember(keep) {
   if (keep && keypair) writeFileSync(KEEP, JSON.stringify({ secret: W.exportSecret(keypair) }), { mode: 0o600 });
   else if (!keep && existsSync(KEEP)) unlinkSync(KEEP);
@@ -332,7 +363,9 @@ const server = http.createServer(async (req, res) => {
     }
     return;
   }
-  const file = join(HERE, 'public', url.pathname === '/' ? 'index.html' : url.pathname.replace(/\.\.+/g, ''));
+  // « / » : vue cerveau (simple) ; « /expert » : tableau de bord complet.
+  const page = { '/': 'cerveau.html', '/expert': 'index.html' }[url.pathname];
+  const file = join(HERE, 'public', page || url.pathname.replace(/\.\.+/g, ''));
   try {
     const buf = readFileSync(file);
     res.writeHead(200, { 'content-type': MIME[extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' }).end(buf);

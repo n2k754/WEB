@@ -26,7 +26,10 @@ test('serveur PC : tableau de bord, état, actions protégées', { timeout: 3000
     });
     const page = await req('/');
     assert.equal(page.status, 200);
-    assert.match(page.body, /RÉSEAU NEURONAL/);
+    assert.match(page.body, /le cerveau du bot/);                 // vue simple par défaut
+    assert.equal((await req('/cerveau.js')).status, 200);
+    const expert = await req('/expert');
+    assert.match(expert.body, /RÉSEAU NEURONAL/);                  // tableau de bord complet
     assert.equal((await req('/dash.js')).status, 200);
     assert.equal((await req('/../package.json')).status, 404);
 
@@ -49,6 +52,40 @@ test('serveur PC : tableau de bord, état, actions protégées', { timeout: 3000
     assert.equal(st2.settings.tradeSol, 0.02);
     assert.equal(st2.settings.mode, 'paper');                      // non modifiable par les réglages
     assert.equal(st2.settings.evil, undefined);
+
+    // Choix du marché (vue cerveau) : un seul moteur à la fois
+    const post = (name, body) => req(`/api/${name}`, { method: 'POST', headers: H, body: JSON.stringify(body) });
+    const state = async () => JSON.parse((await req('/api/state')).body);
+    assert.deepEqual((await state()).market, { id: 'sol', on: false });
+    assert.equal((await post('market', { id: 'lune' })).status, 400);
+    assert.equal((await post('settings', { values: { market: 'forex' } })).status, 200);
+    assert.equal((await state()).market.id, 'sol');                // pas via les réglages
+    assert.equal((await post('market', { id: 'forex' })).status, 200);
+    let s3 = await state();
+    assert.deepEqual(s3.market, { id: 'forex', on: false });
+    assert.equal(s3.settings.dsOn, false);
+    assert.equal((await post('power', { on: true })).status, 200);
+    s3 = await state();
+    assert.equal(s3.market.on, true);
+    assert.equal(s3.settings.dsOn, true);
+    assert.equal(s3.settings.stocksOn, false);
+    assert.equal((await post('power', { on: false })).status, 200);
+    assert.equal((await post('market', { id: 'multi' })).status, 200);
+    s3 = await state();
+    assert.equal(s3.settings.chain_base, true);
+    assert.equal(s3.settings.dsOn, false);
+    assert.equal((await post('market', { id: 'stocks' })).status, 200);
+    assert.equal((await post('power', { on: true })).status, 200);
+    s3 = await state();
+    assert.deepEqual(s3.market, { id: 'stocks', on: true });
+    assert.equal((await post('market', { id: 'sol' })).status, 200);   // marché en marche → le nouveau démarre aussi
+    s3 = await state();
+    assert.equal(s3.settings.stocksOn, false);
+    assert.equal(s3.settings.chain_base, false);
+    assert.equal(s3.settings.chain_solana, true);
+    assert.equal(s3.market.id, 'sol');
+    assert.equal(s3.market.on, true);
+    await post('stop', {});
   } finally {
     child.kill();
     rmSync(data, { recursive: true, force: true });

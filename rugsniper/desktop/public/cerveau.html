@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RugSniper — le cerveau</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="cerveau.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand"><span class="core"></span>RugSniper <small>le cerveau du bot</small></div>
+    <span class="mode" id="mode">…</span>
+    <span class="conn" id="conn">connexion…</span>
+    <a class="ghost" href="/expert" title="Le tableau de bord complet, avec tous les réglages">Vue experte →</a>
+  </header>
+
+  <main>
+    <section class="markets" id="markets" aria-label="Choisir le marché"></section>
+
+    <section class="hero">
+      <button class="power" id="power" type="button">▶ DÉMARRER</button>
+      <div class="story">
+        <h1 id="headline">Chargement…</h1>
+        <p id="sub"></p>
+      </div>
+      <div class="kpis" id="kpis"></div>
+    </section>
+
+    <section class="stage">
+      <div class="brainbox" id="brainbox">
+        <canvas id="brain" aria-label="Cerveau : chaque neurone est un marché suivi par le bot"></canvas>
+        <div class="tip" id="tip"></div>
+        <div class="legend" id="legend"></div>
+        <div class="count" id="count"></div>
+      </div>
+      <aside class="side">
+        <div class="card" id="detail"></div>
+        <div class="card">
+          <h3 id="posTitle">Positions ouvertes</h3>
+          <div id="positions"></div>
+        </div>
+      </aside>
+    </section>
+
+    <section class="card journal">
+      <h3>Ce que le bot vient de faire</h3>
+      <ul id="journal"></ul>
+    </section>
+  </main>
+
+  <div class="toast" id="toast"></div>
+  <script src="cerveau.js"></script>
+</body>
+</html>

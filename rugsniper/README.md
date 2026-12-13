@@ -87,6 +87,16 @@ Même bot, mais sur ton ordinateur, avec un tableau de bord néon multi-panneaux
 
 Sur Mac : double-clique `RugSniper-PC.command` (clic droit → Ouvrir la première fois). En ligne de commande : `cd rugsniper && npm install --omit=dev && npm run pc`.
 
+**Vue « cerveau » (écran d’accueil)**
+http://localhost:7777 ouvre une vue simple, pensée pour être comprise d’un coup d’œil :
+- **Choix du marché** en un clic : 🚀 memecoins Solana (pump.fun), 🌐 memecoins multi-chaînes, 📈 actions US, 💱 Forex (Double Structure, analyse seulement). Un seul marché tourne à la fois. Changer de marché arrête les autres moteurs. Les positions memecoins déjà ouvertes restent surveillées et vendues selon les règles.
+- **Un gros bouton DÉMARRER / ARRÊTER** et une phrase qui dit ce que fait le bot (« Le cerveau analyse 120 memecoins Solana : 19 prometteurs, 3 positions ouvertes »).
+- **Chaque crypto (ou action, ou paire Forex) est un neurone** dans un cerveau à deux hémisphères. Au centre se trouve le noyau de décision : plus un neurone en est proche, plus le bot est près d’acheter. Gros neurone = bonne note. Vert = acheté, cyan = prometteur, jaune = en observation, gris = écarté, rouge = danger. Les influx électriques qui circulent entre les neurones montrent l’activité. Quand le bot est arrêté, le cerveau « dort ».
+- **Clic sur un neurone** : explication en français simple (pourquoi il est retenu ou écarté, liquidité, volume, note), lien vers le graphique et bouton « Vendre maintenant » pour une position.
+- **Journal en clair** : « Achat de GOAT pour 0,05 SOL », « Vente de PNUT : +0,031 SOL ».
+
+Le tableau de bord complet (tous les panneaux et tous les réglages) reste disponible via **Vue experte →**, à l’adresse http://localhost:7777/expert.
+
 **Ce que la version PC ajoute**
 - **Analyse massive** : jusqu’à 1 200 tokens suivis en même temps (multi-chaînes), 180 ré-analysés toutes les 2 s, 220 affichés sur la carte de liquidité (réglable). Le moteur est le même que sur mobile : cerveau adaptatif, qualité, timing et garde-fous.
 - **Flux pump.fun en direct** (PumpPortal) : chaque nouveau token et chaque migration est capté à la seconde et analysé dès sa création, trade par trade (voir « pump.fun en temps réel »).
