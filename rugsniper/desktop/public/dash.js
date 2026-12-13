@@ -291,6 +291,8 @@ function render() {
     : `<small class="muted">Aucune position. ${S.running ? 'Le bot achète seul dès qu’un token passe le score et l’anti-rug.' : 'Démarre le bot pour qu’il trade seul.'}</small>`;
   renderTA();
   renderDecisions();
+  renderMission();
+  renderBtc();
   // journal
   const lv = l => (l.level === 'ok' ? 'ok' : l.level === 'err' || l.level === 'error' ? 'err' : l.level === 'warn' ? 'warn' : '');
   $('#log').html = S.logs.map(l => `<div class="${lv(l)}"><span class="muted">${hhmm(l.t)}</span><span class="svc">${esc(l.svc)}</span><span>${esc(l.msg)}${l.n > 1 ? ` <span class="rep">×${l.n}</span>` : ''}</span></div>`).join('');
@@ -362,6 +364,43 @@ function renderDecisions() {
     : '<small class="muted">Aucune décision finale pour l’instant. Un token n’arrive ici qu’après les filtres marché, qualité, technique, timing et cerveau. Le bot y vérifie ensuite gain/risque, anti-rug, prix frais et mise.</small>';
 }
 $('#decisions').onclick = e => { const d = e.target.closest('.dec'); if (d) { sel = d.dataset.mint; render(); } };
+
+// ------------------------------------------------------------------ mission & Bitcoin
+const pct = (n, d = 1) => (n == null ? '—' : `${sgn(n, d)}%`);
+const usd2 = n => (n == null ? '—' : `$${fmt(n, n >= 1000 ? 0 : 2)}`);
+function renderMission() {
+  const m = S.mission;
+  const chip = $('#msChip');
+  if (!m) { $('#mission').html = '<small class="muted">En attente du capital et du prix du SOL…</small>'; chip.textContent = '—'; return; }
+  const ok = m.fees.covered && m.costs.covered && m.passive.beats;
+  chip.textContent = ok ? '● MISSION OK' : m.fees.paidSol ? '● EN COURS' : '● DÉMARRAGE';
+  const px = S.sol.at(-1)?.[1] || m.ref.solUsd;
+  const nowSol = m.ref.startSol * m.multiple;
+  const row = (st, t, d) => `<div class="ms-row"><span class="ms-ic ${st === true ? 'ok' : st === false ? 'ko' : ''}">${st === true ? '✓' : st === false ? '✗' : '…'}</span><div><b>${t}</b><small>${d}</small></div></div>`;
+  $('#mission').html = `<small class="muted">Départ ${fmt(m.ref.startSol, 3)} SOL (${usd2(m.ref.startSol * m.ref.solUsd)}) le ${new Date(m.ref.t).toLocaleDateString('fr-FR')} → maintenant ${fmt(nowSol, 3)} SOL (${usd2(nowSol * px)})</small>
+    ${row(m.fees.paidSol ? m.fees.covered : null, 'Rembourser ses frais de trading', m.fees.paidSol ? `frais payés ${fmt(m.fees.paidSol, 4)} SOL · gains bruts ${sgn(m.fees.grossSol, 4)} SOL` : 'aucun trade pour l’instant')}
+    ${row(m.costs.covered, 'Rembourser ses coûts', m.costs.usd > 0 ? `${usd2(m.costs.usd)} à couvrir · gain net ${m.netUsd == null ? '—' : usd2(m.netUsd)}` : '0 $ : le bot n’utilise ni IA payante ni API payante')}
+    ${row(m.fees.paidSol ? m.passive.beats : null, 'Faire mieux que l’investissement passif', `vs garder ses SOL ${pct(m.passive.vsSolPct)} · vs acheter du Bitcoin ${m.passive.vsBtcPct == null ? '(prix BTC en attente)' : pct(m.passive.vsBtcPct)}`)}
+    <div class="ms-goal"><span>OBJECTIF ×${m.goal}</span><div class="bar"><i style="width:${Math.max(1, m.progressPct).toFixed(1)}%"></i></div><b>${fmt(m.multiple, 2)}×</b></div>`;
+}
+function renderBtc() {
+  const b = S.btc;
+  $('#pBtc').hidden = !b;
+  if (!b) return;
+  const d = b.data;
+  if (!d) {
+    $('#btcChip').textContent = '—';
+    $('#btcInfo').textContent = b.status?.t ? `sources indisponibles (${b.status.cex.error || b.status.dex.error || 'réseau'}) · nouvel essai dans 1 min` : 'chargement des marchés…';
+    return;
+  }
+  $('#btcChip').textContent = `● ${d.n} MARCHÉS`;
+  $('#btcPx').textContent = usd2(d.median);
+  $('#btcInfo').textContent = `prix médian · ${b.status.cex.n || 0} plateformes + ${b.status.dex.n || 0} pools DEX · écart max ${pct(d.spreadPct, 3)}`;
+  lineChart($('#btcCanvas'), (b.history || []).map(h => [h.t, h.spreadPct]), { color: COL.yellow, digits: 3 });
+  $('#btcGaps').html = '<small class="muted">Écart max entre marchés au fil du temps (%) · meilleurs écarts « acheter ici → vendre là » :</small>' + (d.gaps.length ? d.gaps.map(g => `<div class="gap${g.covers ? ' hot' : ''}">${g.covers ? '⚡' : '·'} ${esc(g.buy.name)} ${usd2(g.buy.price)} → ${esc(g.sell.name)} ${usd2(g.sell.price)} · écart ${pct(g.grossPct, 3)} · après frais <b>${pct(g.netPct, 3)}</b>${g.bridge ? ' · bridge entre chaînes' : ''}${g.fresh ? '' : ' · donnée ancienne'}</div>`).join('') : '<small class="muted">Aucun écart notable.</small>');
+  $('#btcMarkets').html = d.markets.map(m => `<div><span><a href="${link(m.url)}" target="_blank" rel="noopener">${esc(m.name)}</a> <span class="muted">${esc(m.pair)}</span></span><span>${usd2(m.price)}</span><span class="${Math.abs(m.devPct) > 0.1 ? 'neg' : 'muted'}">${pct(m.devPct, 2)}</span></div>`).join('');
+}
+$('#btnMission').onclick = () => { if (confirm('Nouveau départ de la mission ? Le capital actuel devient la référence et les frais repartent de zéro.')) act('missionReset', {}, 'Mission : nouveau départ'); };
 
 // ------------------------------------------------------------------ dialogues
 function dialog(html, onSubmit) {

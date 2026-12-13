@@ -9,7 +9,7 @@ import { marketCheck, safetyCheck, exitDecision } from './risk.js';
 import { planTrade } from './plan.js';
 import { parseOhlcv, technicalRating, taSummary } from './ta.js';
 import { sizeTrade } from './size.js';
-import { capitalSlots } from './costs.js';
+import { capitalSlots, txFeeSol, ACCOUNT_RENT_SOL } from './costs.js';
 import { rankCandidate, RankBook, pickBar } from './pick.js';
 import { Rpc, LiveTrader, PaperTrader } from './trader.js';
 import { rugcheckSummary } from './services.js';
@@ -29,6 +29,8 @@ export function loadState() {
   st.paper ||= null;
   st.blacklist ||= [];
   st.equity ||= { paper: [], live: [] };
+  st.fees ||= { paper: 0, live: 0 };   // frais payés (transactions + dépôts de comptes de token), pour la « mission »
+  st.mission ||= {};                   // point de départ de la mission par mode : { t, startSol, solUsd, btcUsd }
   if (st.day !== today()) { st.day = today(); st.dayPnl = 0; }
   return st;
 }
@@ -95,8 +97,31 @@ export class Engine {
   resetPaper() {
     this.state.paper = { sol: Number(this.s.paperStartSol) || 1, holdings: {} };
     this.state.positions = this.state.positions.filter(p => p.mode !== 'paper');
+    if (this.state.mission) delete this.state.mission.paper;
+    if (this.state.fees) this.state.fees.paper = 0;
     this.save();
   }
+
+  addFee(sol) { this.state.fees[this.s.mode] = (this.state.fees[this.s.mode] || 0) + sol; }
+
+  /**
+   * Point de départ de la mission (capital + prix SOL/BTC au lancement), fixé une fois par mode.
+   * Le prix du Bitcoin peut arriver un peu plus tard (veille des marchés) : il est alors ajouté.
+   */
+  missionRef({ solUsd, btcUsd } = {}) {
+    const mode = this.s.mode;
+    let r = this.state.mission[mode];
+    if (!r) {
+      const eq = this.equityNow();
+      if (!(eq > 0) || !(solUsd > 0)) return null;
+      r = this.state.mission[mode] = { t: Date.now(), startSol: eq, solUsd, btcUsd: btcUsd > 0 ? btcUsd : null };
+      this.save();
+    } else if (!r.btcUsd && btcUsd > 0) { r.btcUsd = btcUsd; r.btcSolUsd = solUsd; this.save(); }
+    return r;
+  }
+
+  /** Nouveau départ (ex. après un dépôt ou un retrait en réel, qui fausseraient le calcul). */
+  missionReset() { delete this.state.mission[this.s.mode]; this.state.fees[this.s.mode] = 0; this.save(); }
 
   save() {
     this.state.blacklist = [...(this.blacklist || [])].slice(-2000);
@@ -532,6 +557,7 @@ export class Engine {
     if (this.signer?.kind === 'phantom' && s.mode === 'live') this.log(`Valide l’achat de ${sym} dans Phantom…`, 'warn', 'phantom');
     try {
       const r = await this.trader.buy(mint, sol, price, { chain: pair.chainId || 'solana' });
+      this.addFee(txFeeSol(s) + ((pair.chainId || 'solana') === 'solana' ? ACCOUNT_RENT_SOL : 0));
       if (s.mode === 'live' && decimals == null) decimals = await this.decimalsOf(mint);
       const units = s.mode === 'live' ? Number(r.tokenRaw) / 10 ** decimals : r.tokenRaw;
       const entryPrice = sol / units; // inclut slippage et frais réels
@@ -595,6 +621,7 @@ export class Engine {
     if (this.signer?.kind === 'phantom' && this.s.mode === 'live') this.log(`Valide la vente de ${pos.sym} dans Phantom…`, 'warn', 'phantom');
     try {
       const r = await this.trader.sell(pos.mint, d.pct, price);
+      this.addFee(txFeeSol(this.s));
       pos.solOut += r.solOut;
       pos.units = d.pct >= 100 ? 0 : pos.units * (1 - d.pct / 100);
       pos.sells.push({ t: Date.now(), pct: d.pct, reason: d.reason, sol: r.solOut, sig: r.sig });

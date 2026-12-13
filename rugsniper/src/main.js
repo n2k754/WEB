@@ -11,6 +11,7 @@ import { isNewer } from './version.js';
 import { COCKPIT_HTML, updateCockpit } from './cockpit.js';
 import { chainLabel } from './config.js';
 import { PumpFeed } from './pumpfeed.js';
+import { BtcWatch } from './btcmarkets.js';
 import { minStakeSol } from './costs.js';
 
 const $ = s => document.querySelector(s);
@@ -54,9 +55,13 @@ function currentSigner() {
 // Flux pump.fun en direct : beaucoup plus de nouveaux tokens analysés (chaque lancement capté à la seconde).
 const pump = new PumpFeed({ log: (msg, level, svc) => addLog({ t: Date.now(), msg, level, svc }) });
 const syncPump = () => (settings.pumpLive !== false ? pump.start() : pump.stop());
+// Bitcoin en direct sur 50+ marchés : comparaison des prix et écarts de courte durée (affichage seulement).
+const btc = new BtcWatch({ onUpdate: () => engine && updateCockpit(engine, settings, { btc }) });
+const syncBtc = () => (settings.btcMarkets !== false ? btc.start() : btc.stop());
 
 function buildEngine() {
   syncPump();
+  syncBtc();
   // Un seul moteur à la fois : l'ancien est arrêté proprement et l'état « actif » est conservé.
   const wasRunning = engine?.running;
   engine?.dispose();
@@ -178,7 +183,12 @@ function renderLive() {
       <div class="small muted">${p.plan ? `Le bot vise +${p.plan.tp2Pct}% · stop −${p.plan.stopPct}% · ` : ''}Touche pour le graphique</div>
     </div>`).join('') : '<p class="muted small">Aucune position.</p>';
   document.querySelectorAll('[data-pos]').forEach(el => el.onclick = () => showPosition(el.dataset.pos));
-  updateCockpit(engine, settings);
+  updateCockpit(engine, settings, { btc });
+  const mr = document.getElementById('ck-mreset');
+  if (mr) mr.onclick = () => {
+    if (!confirm('Nouveau départ de la mission ? Le capital actuel devient la référence et les frais repartent de zéro.')) return;
+    engine.missionReset(); render(); toast('Mission : nouveau départ');
+  };
 }
 
 function renderLog() {

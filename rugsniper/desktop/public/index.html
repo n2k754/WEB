@@ -79,6 +79,25 @@
       <div class="list tall" id="decisions"></div>
     </section>
 
+    <section class="panel c4 glow-green" id="pMission">
+      <h2>MISSION <span>// CAPITAL CONFIÉ AU BOT</span><i class="live" id="msChip">—</i></h2>
+      <div id="mission"></div>
+      <div class="row ms-foot"><small class="muted">Dépôt ou retrait en réel ? Repars de zéro pour un calcul juste.</small><button class="btn" id="btnMission">Nouveau départ</button></div>
+    </section>
+
+    <section class="panel c8 glow-cyan" id="pBtc">
+      <h2>BITCOIN <span>// 50+ MARCHÉS EN DIRECT · ÉCARTS DE PRIX DE COURTE DURÉE</span><i class="live" id="btcChip">—</i></h2>
+      <div class="btc-grid">
+        <div>
+          <div class="chart-head"><b id="btcPx">—</b><span id="btcInfo" class="muted"></span></div>
+          <canvas class="chart sm" id="btcCanvas"></canvas>
+          <div class="list" id="btcGaps"></div>
+          <small class="muted">Détection seulement : profiter d’un écart demande des comptes sur les deux plateformes et des transferts, et l’écart se referme en quelques secondes (des robots spécialisés le font en millisecondes). Le bot ne trade pas ces écarts : il trade les memecoins.</small>
+        </div>
+        <div class="list tall btc-mk" id="btcMarkets"></div>
+      </div>
+    </section>
+
     <section class="panel c4 glow-green">
       <h2>COURBE DE CAPITAL <span>// ÉQUITÉ</span></h2>
       <div class="chart-head"><b id="eqVal">—</b><span id="eqChange"></span></div>

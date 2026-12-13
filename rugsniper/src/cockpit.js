@@ -4,6 +4,7 @@ import { solUsd } from './dex.js';
 import { chainLabel, CHAINS } from './config.js';
 import { chainWeight, chainPaused } from './brain.js';
 import { timeMachine } from './simulate.js';
+import { computeMission } from './mission.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -20,6 +21,17 @@ export const COCKPIT_HTML = `
       <div class="nodes"><span class="mono tiny muted">NODES</span><b id="ck-nodes">0</b></div>
     </div>
     <div class="bars" id="ck-bars"></div>
+  </section>
+
+  <section class="panel">
+    <div class="plabel mono"><span>MISSION · CAPITAL CONFIÉ AU BOT</span><span class="pchip" id="ck-mchip">—</span></div>
+    <div id="ck-mission"></div>
+    <div class="row between" style="margin-top:6px;gap:8px"><span class="mono tiny muted">Dépôt ou retrait en réel ? Repars de zéro pour un calcul juste.</span><button class="btn small ghost" id="ck-mreset" type="button">Nouveau départ</button></div>
+  </section>
+
+  <section class="panel" id="ck-btcpanel">
+    <div class="plabel mono"><span>BITCOIN · MARCHÉS LIVE</span><span class="pchip" id="ck-btcchip">—</span></div>
+    <div id="ck-btc"></div>
   </section>
 
   <section class="panel">
@@ -215,11 +227,14 @@ function drawMap(ts) {
 let solPrice = null;
 let solAt = 0;
 
-export function updateCockpit(engine, settings) {
+export function updateCockpit(engine, settings, { btc = null } = {}) {
   const $ = id => document.getElementById(id);
   if (!$('ck-ticker')) return;
   const live = settings.mode === 'live';
   if (Date.now() - solAt > 60_000) { solAt = Date.now(); solUsd().then(v => { if (v) solPrice = v; }).catch(() => {}); }
+
+  renderMission(engine, settings, btc);
+  renderBtc(btc, settings);
 
   const eq = engine.state.equity?.[settings.mode] || [];
   const start = live ? (eq[0]?.v ?? 0) : (Number(settings.paperStartSol) || 1);
@@ -331,4 +346,56 @@ export function updateCockpit(engine, settings) {
   // analytics
   $('ck-hist').innerHTML = trades.length ? barsSvg(pnlHistogram(trades), PINK) : '<div class="empty mono">—</div>';
   $('ck-win').innerHTML = trades.length ? barsSvg(rollingWinRate(trades), GREEN, { max: 1 }) : '<div class="empty mono">—</div>';
+}
+
+// ------------------------------------------------------------------ mission & Bitcoin
+const usdFmt = n => (n == null ? '—' : `$${Math.abs(n) >= 1000 ? Math.round(n).toLocaleString('fr-FR') : n.toFixed(2)}`);
+const setHTML = (el, h) => { if (el._h !== h) { el._h = h; el.innerHTML = h; } }; // pas de réécriture inutile : le bouton reste cliquable
+const sg = (n, d = 1) => (n == null ? '—' : `${n >= 0 ? '+' : ''}${n.toFixed(d)}%`);
+
+function renderMission(engine, settings, btc) {
+  const el = document.getElementById('ck-mission');
+  if (!el) return;
+  const chip = document.getElementById('ck-mchip');
+  const ref = engine.missionRef({ solUsd: solPrice, btcUsd: btc?.price });
+  const m = ref && computeMission({ ref, equitySol: engine.equityNow(), solUsd: solPrice, btcUsd: btc?.price, feesSol: engine.state.fees?.[settings.mode] || 0, botCostUsd: Number(settings.botCostUsd) || 0, goal: Number(settings.missionGoal) || 10 });
+  if (!m) { el.innerHTML = '<div class="mono tiny muted">En attente du capital et du prix du SOL…</div>'; chip.textContent = '—'; return; }
+  const ok = m.fees.covered && m.costs.covered && m.passive.beats;
+  chip.textContent = ok ? 'MISSION OK' : m.fees.paidSol ? 'EN COURS' : 'DÉMARRAGE';
+  chip.className = 'pchip' + (ok ? ' ok' : '');
+  const row = (state, title, detail) => `<div class="mrow"><span class="mic ${state === true ? 'ok' : state === false ? 'ko' : ''}">${state === true ? '✓' : state === false ? '✗' : '…'}</span><div><b>${title}</b><div class="mono tiny muted">${detail}</div></div></div>`;
+  const usd = solPrice || ref.solUsd;
+  const nowSol = ref.startSol * m.multiple;
+  setHTML(el, `
+    <div class="mono tiny muted">DÉPART ${ref.startSol.toFixed(3)} SOL (${usdFmt(ref.startSol * ref.solUsd)}) le ${new Date(ref.t).toLocaleDateString('fr-FR')} → MAINTENANT ${nowSol.toFixed(3)} SOL (${usdFmt(nowSol * usd)})</div>
+    ${row(m.fees.paidSol ? m.fees.covered : null, 'Rembourser ses frais de trading', m.fees.paidSol ? `frais payés ${m.fees.paidSol.toFixed(4)} SOL · gains bruts ${m.fees.grossSol >= 0 ? '+' : ''}${m.fees.grossSol.toFixed(4)} SOL` : 'aucun trade pour l’instant')}
+    ${row(m.costs.covered, 'Rembourser ses coûts', m.costs.usd > 0 ? `${usdFmt(m.costs.usd)} à couvrir · gain net ${usdFmt(m.netUsd)}` : '0 $ : le bot n’utilise ni IA payante ni API payante')}
+    ${row(m.fees.paidSol ? m.passive.beats : null, 'Faire mieux que l’investissement passif', `vs garder ses SOL ${sg(m.passive.vsSolPct)} · vs acheter du Bitcoin ${m.passive.vsBtcPct == null ? '(prix BTC en attente)' : sg(m.passive.vsBtcPct)}`)}
+    <div class="bar br"><span class="mono tiny">OBJECTIF ×${m.goal}</span><div class="track"><i style="width:${Math.max(1, m.progressPct).toFixed(1)}%;background:${m.multiple >= 1 ? GREEN : PINK}"></i></div><b class="mono tiny">${m.multiple.toFixed(2)}×</b></div>`);
+}
+
+function renderBtc(btc, settings) {
+  const panel = document.getElementById('ck-btcpanel');
+  if (!panel) return;
+  panel.hidden = settings.btcMarkets === false;
+  if (panel.hidden) return;
+  const el = document.getElementById('ck-btc');
+  const chip = document.getElementById('ck-btcchip');
+  const d = btc?.data;
+  if (!d) {
+    const st = btc?.status;
+    el.innerHTML = `<div class="mono tiny muted">${st?.t ? `Sources indisponibles (${esc(st.cex.error || st.dex.error || 'réseau')}) — nouvel essai dans 1 min` : 'Chargement des marchés…'}</div>`;
+    chip.textContent = '—'; chip.className = 'pchip'; return;
+  }
+  chip.textContent = `${d.n} MARCHÉS`;
+  chip.className = 'pchip ok';
+  const gap = g => `<div class="mrow"><span class="mic ${g.covers ? 'ok' : ''}">${g.covers ? '⚡' : '·'}</span><div><b class="mono tiny">${esc(g.buy.name)} ${usdFmt(g.buy.price)} → ${esc(g.sell.name)} ${usdFmt(g.sell.price)}</b>
+    <div class="mono tiny ${g.covers ? '' : 'muted'}">écart ${sg(g.grossPct, 3)} · après frais ${sg(g.netPct, 3)}${g.bridge ? ' · bridge entre chaînes' : ''}${g.covers ? ' · couvre les frais' : ''}</div></div></div>`;
+  el.innerHTML = `
+    <div class="row between"><div><div class="mult" style="font-size:26px">${usdFmt(d.median)}</div><span class="mono tiny muted">prix médian · ${btc.status.cex.n || 0} plateformes + ${btc.status.dex.n || 0} pools DEX</span></div>
+      <div style="text-align:right"><span class="mono tiny muted">ÉCART MAX</span><div class="mono" style="color:${d.spreadPct > 0.3 ? GOLD : CYAN}">${sg(d.spreadPct, 3)}</div></div></div>
+    <div class="mono tiny" style="margin:8px 0 4px;color:${CYAN}">ÉCARTS DE COURTE DURÉE</div>
+    ${d.gaps.slice(0, 3).map(gap).join('') || '<div class="mono tiny muted">Aucun écart notable</div>'}
+    <div class="mono tiny muted" style="margin-top:6px">Détection seulement : profiter d’un écart demande des comptes sur les deux plateformes, et il se referme en quelques secondes. Le bot ne trade pas ces écarts.</div>
+    <div class="btcm">${d.markets.slice(0, 10).map(m => `<div class="mono tiny"><span>${esc(m.name)}</span><span>${usdFmt(m.price)}</span><span style="color:${Math.abs(m.devPct) > 0.1 ? GOLD : 'inherit'}">${sg(m.devPct, 2)}</span></div>`).join('')}</div>`;
 }

@@ -21,6 +21,8 @@ configureRate({ geckoGapMs: 2500 }); // IP du PC (pas de 4G partagée) : bougies
 const { narrativeBoost, THEMES } = await import('../src/narrative.js');
 const { minStakeSol, roundTripCostSol } = await import('../src/costs.js');
 const W = await import('../src/wallet.js');
+const { BtcWatch } = await import('../src/btcmarkets.js');
+const { computeMission } = await import('../src/mission.js');
 const { Feeds } = await import('./feeds.js');
 
 // ------------------------------------------------------------------ réglages PC
@@ -88,11 +90,22 @@ function buildEngine() {
 }
 buildEngine();
 
+// Bitcoin en direct sur 50+ marchés (affichage et détection des écarts seulement)
+const btc = new BtcWatch({ log: m => addLog(m, 'warn') });
+const syncBtc = () => (settings.btcMarkets !== false && !process.env.RUGSNIPER_OFFLINE ? btc.start() : btc.stop());
+let lastSolUsd = null;
+function mission() {
+  const ref = engine.missionRef({ solUsd: lastSolUsd, btcUsd: btc.price });
+  if (!ref) return null;
+  const m = computeMission({ ref, equitySol: engine.equityNow(), solUsd: lastSolUsd, btcUsd: btc.price, feesSol: engine.state.fees?.[settings.mode] || 0, botCostUsd: Number(settings.botCostUsd) || 0, goal: Number(settings.missionGoal) || 10 });
+  return m && { ...m, ref };
+}
+
 // Échantillons pour les graphiques + narratives
 async function sample() {
   try {
     const sol = await solUsd();
-    if (sol) series.sol.push([Date.now(), sol]);
+    if (sol) { series.sol.push([Date.now(), sol]); lastSolUsd = sol; }
     series.equity.push([Date.now(), equity()]);
     for (const k of ['sol', 'equity']) if (series[k].length > 3000) series[k].splice(0, series[k].length - 3000);
     localStorage.setItem('rs.desktop.series', JSON.stringify(series));
@@ -163,6 +176,8 @@ function snapshot() {
     news: feeds.news.slice(0, 50),
     feeds: feeds.status,
     stats: { ...engine.stats, watching: engine.watch.size },
+    mission: mission(),
+    btc: settings.btcMarkets === false ? null : { status: btc.status, data: btc.data && { ...btc.data, markets: btc.data.markets.slice(0, 40) }, history: btc.history.slice(-120) },
     capital: { slots: engine.maxSlots(), minStake: minStakeSol(settings), roundTrip: roundTripCostSol(settings), maxFeePct: settings.maxFeePct },
     tracker: tracker(),
     wallet: { exists: !!w, pubkey: w?.pubkey || null, unlocked: !!keypair, remembered: existsSync(KEEP) },
@@ -186,9 +201,10 @@ const actions = {
       if (['mode', 'signer', 'settingsVersion'].includes(k)) continue;
       settings[k] = typeof DEFAULTS[k] === 'number' || typeof DESKTOP_DEFAULTS[k] === 'number' ? Number(v) : typeof (DEFAULTS[k] ?? DESKTOP_DEFAULTS[k]) === 'boolean' ? !!v : String(v);
     }
-    saveSettings(settings); buildEngine();
+    saveSettings(settings); buildEngine(); syncBtc();
   },
   async resetPaper() { if (engine.running) throw new Error('Arrête le bot d’abord'); engine.resetPaper(); engine.makeTrader(); series.equity = []; },
+  async missionReset() { engine.missionReset(); },
   async sellAll() { await engine.panicSellAll(); },
   async sell({ id }) {
     const p = engine.positions.find(x => x.id === id);
@@ -283,6 +299,7 @@ server.listen(PORT, '127.0.0.1', async () => {
   console.log(`\n  RugSniper PC est lancé → http://localhost:${PORT}\n  (laisse cette fenêtre ouverte ; Ctrl+C pour arrêter)\n`);
   if (process.env.RUGSNIPER_OFFLINE) return;   // tests : aucun accès réseau
   feeds.start();
+  syncBtc();
   await sample();
   if (settings.autoStart && !process.env.RUGSNIPER_NO_AUTOSTART) {
     actions.start().then(() => addLog('Démarrage automatique', 'ok')).catch(e => addLog(`Démarrage auto en attente : ${e.message}`, 'warn'));

@@ -79,6 +79,11 @@ export const DEFAULTS = {
   scanBatch: 210,             // tokens ré-analysés à chaque cycle (7 requêtes DexScreener)
   pumpLive: true,             // flux pump.fun en direct : chaque nouveau token est capté à la seconde
 
+  // --- Mission & Bitcoin multi-marchés ---
+  btcMarkets: true,           // veille Bitcoin sur 50+ marchés (plateformes + DEX) et écarts de prix
+  missionGoal: 10,            // objectif affiché (×10) : progression réelle, jamais promise
+  botCostUsd: 0,              // coûts fixes du bot à rembourser (0 : pas d'IA payante, API gratuites)
+
   // --- Analyse technique façon TradingView (bougies 1 min GeckoTerminal) ---
   useTA: true,                // EMA, VWAP, RSI, MACD, volume + vetos (dump, pic, RSI extrême) avant chaque achat
   taWaitSec: 6,               // attente max de la note technique ; au-delà, le bot décide avec ses autres contrôles
@@ -179,6 +184,11 @@ export const FIELDS = [
     ['maxExposurePct', 'Garde-fou : capital max engagé (%)', 'num'],
     ['slippageBps', 'Slippage (bps, 1500 = 15 %)', 'num'],
     ['priorityMaxLamports', 'Priority fee max (lamports)', 'num'],
+  ]],
+  ['Mission & Bitcoin', [
+    ['btcMarkets', 'Veille Bitcoin sur 50+ marchés (écarts de prix)', 'bool'],
+    ['missionGoal', 'Objectif affiché (×)', 'num'],
+    ['botCostUsd', 'Coûts du bot à rembourser ($)', 'num'],
   ]],
   ['Choix du meilleur token', [
     ['bestPick', 'N’acheter que les meilleurs candidats (classement)', 'bool'],

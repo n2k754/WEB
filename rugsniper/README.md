@@ -138,6 +138,33 @@ Chaque décision finale garde sa **liste de contrôles** : marché ✓, qualité
 - un token pouvait apparaître « acheté » avant les vérifications de place et de solde ;
 - le bot pouvait acheter sans prix frais après une analyse anti-rug longue. Il ne le fait plus : il ne paie jamais un prix qu’il ne connaît pas.
 
+## Mission du bot et Bitcoin sur 50+ marchés
+
+**Panneau « Mission · capital confié au bot »** (mobile et PC). Il vérifie honnêtement, à partir du capital au démarrage :
+
+- **Rembourser ses frais de trading** : chaque achat et chaque vente comptent leurs frais réels (transaction + priorité, et 0,002 SOL de dépôt de compte de token à l'achat sur Solana). La case est cochée quand les gains bruts dépassent les frais payés.
+- **Rembourser ses coûts** : 0 $ par défaut, car le bot n'utilise ni IA payante ni API payante. Si tu paies un serveur ou un abonnement, indique-le dans Réglages → Mission & Bitcoin.
+- **Faire mieux que l'investissement passif** : comparaison avec « garder ses SOL » et « acheter du Bitcoin au départ ».
+- **Objectif ×10** : barre de progression sans extrapolation. Elle montre où tu en es, pas une promesse.
+
+Après un dépôt ou un retrait en réel, touche **Nouveau départ** pour que le calcul reste juste.
+
+**Panneau « Bitcoin · marchés live »**. Le bot lit le prix du Bitcoin sur les plateformes d'échange (CoinGecko) et sur les pools DEX de BTC « emballé » (cbBTC, WBTC… via DexScreener). Il affiche :
+
+- le prix médian ;
+- l'écart max entre marchés ;
+- les meilleurs écarts « acheter ici → vendre là », avec le gain **après frais**.
+
+Les frais comptés sont 0,1 % par côté, le spread, 0,3 % pour un pool DEX et 0,5 % de bridge quand les deux marchés sont sur des chaînes différentes.
+
+C'est de la **détection seulement**. Profiter d'un écart demande :
+
+- des comptes approvisionnés sur les deux plateformes ;
+- des transferts ;
+- d'agir avant les robots spécialisés, qui referment ces écarts en millisecondes.
+
+Le bot ne trade donc pas ces écarts : il trade les memecoins. Tu peux masquer ce panneau dans Réglages.
+
 ## Pourquoi pas directement Phantom ou TradingView ?
 
 - **Phantom** demande une validation manuelle pour *chaque* transaction. Deux choix dans l’onglet Wallet : **« Mon Phantom »** (ouvre RugSniper dans le navigateur intégré de Phantom ; le bot prépare les trades et tu les valides) ou **« Wallet bot »** (100 % automatique, recommandé pour sniper). Tu l’alimentes et tu le vides depuis Phantom, et tu peux **l’importer dans Phantom** (*Ajouter un compte → Importer une clé privée*) pour y voir les trades du bot.

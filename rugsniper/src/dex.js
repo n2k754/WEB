@@ -14,12 +14,14 @@ const HOSTS = {
   dex: { name: 'DexScreener', minGapMs: 1100, maxPauseS: 120, next: 0, failUntil: 0, fails: 0 },
   pairs: { name: 'DexScreener', minGapMs: 220, maxPauseS: 8, next: 0, failUntil: 0, fails: 0 },
   gecko: { name: 'GeckoTerminal', minGapMs: 4000, maxPauseS: 300, next: 0, failUntil: 0, fails: 0 },
+  cg: { name: 'CoinGecko', minGapMs: 6000, maxPauseS: 600, next: 0, failUntil: 0, fails: 0 },
 };
 // DexScreener limite chaque endpoint séparément (60 req/min) : profils, boosts et top boosts ont chacun leur seau
 // et partent en parallèle (≈1 s de latence au lieu de ≈3 s quand ils attendaient en file).
 const bucketOf = url => {
   const u = new URL(url);
   if (u.host.includes('geckoterminal')) return 'gecko';
+  if (u.host.includes('coingecko')) return 'cg';
   if (u.host.includes('dexscreener')) {
     if (u.pathname.startsWith('/tokens/')) return 'pairs';
     if (u.pathname.startsWith('/token-')) { const b = 'dex:' + u.pathname; HOSTS[b] ||= { ...HOSTS.dex, next: 0, failUntil: 0, fails: 0 }; return b; }
@@ -132,6 +134,9 @@ function geckoTurn() {
   const list = seq.length ? seq : ['solana'];
   return { chain: list[turn % list.length], trending: turn % 4 === 0 };
 }
+
+/** Lecture JSON avec la couche commune (cache, cadence par hôte, pause automatique). */
+export const fetchJSON = (url, opts) => getJSON(url, opts);
 
 /** Réglage de la cadence GeckoTerminal (le PC a sa propre IP : il peut aller un peu plus vite que la 4G). */
 export function configureRate({ geckoGapMs } = {}) {
