@@ -35,7 +35,7 @@ const { DEFAULTS } = await import('../src/config.js');
 
 test('scan complet : plusieurs blockchains en même temps, plafond par chaîne, mises différentes', async () => {
   store.clear();
-  const e = new Engine({ settings: { ...DEFAULTS, useRugcheck: false, useGecko: false, maxPositions: 4, maxPerChainPct: 50 } });
+  const e = new Engine({ settings: { ...DEFAULTS, useRugcheck: false, useGecko: false, maxPositions: 4, maxPerChainPct: 50, confirmScans: 0, maxEntriesPerScan: 10 } });
   e.running = true;
   await e.scan();
   for (let i = 0; i < 100 && e.analyzing.size; i++) await new Promise(r => setTimeout(r, 20)); // les entrées partent en parallèle
@@ -52,11 +52,37 @@ test('scan complet : plusieurs blockchains en même temps, plafond par chaîne, 
 
 test('scan complet en trading réel : seules les positions Solana sont tentées', async () => {
   store.clear();
-  const e = new Engine({ settings: { ...DEFAULTS, mode: 'live', useRugcheck: false, useGecko: false } });
+  const e = new Engine({ settings: { ...DEFAULTS, mode: 'live', useRugcheck: false, useGecko: false, confirmScans: 0 } });
   e.running = true;
   await e.scan();
   assert.ok([...e.analyzingKeys.values()].every(k => k.chain === 'solana'), 'aucun token EVM analysé en réel');
   for (let i = 0; i < 100 && e.analyzing.size; i++) await new Promise(r => setTimeout(r, 20));
   assert.ok(e.radar.filter(r => r.pair.chainId !== 'solana').every(r => r.stage === 'simulation seulement'));
+  e.running = false; e.dispose();
+});
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const rescan = async e => { for (const w of e.watch.values()) w.nextCheck = 0; await e.scan(); for (let i = 0; i < 100 && e.analyzing.size; i++) await sleep(20); };
+
+test('confirmation : le bot n’achète pas à la première observation, mais à la deuxième si la dynamique tient', async () => {
+  store.clear();
+  const e = new Engine({ settings: { ...DEFAULTS, useRugcheck: false, useGecko: false, maxPositions: 8, maxPerChainPct: 100, maxEntriesPerScan: 10 } });
+  e.running = true;
+  await e.scan();
+  assert.equal(e.positions.length, 0, 'aucun achat sur une seule observation');
+  assert.ok(e.radar.some(r => r.stage === 'confirmation'));
+  await sleep(3100);
+  await rescan(e);
+  assert.ok(e.positions.length >= 1, 'achat après confirmation');
+  assert.ok(e.positions.every(p => Array.isArray(p.feat) && p.feat.length === 3), 'le profil du token est mémorisé');
+  e.running = false; e.dispose();
+});
+
+test('plafond d’entrées par cycle : seulement les meilleurs sont achetés', async () => {
+  store.clear();
+  const e = new Engine({ settings: { ...DEFAULTS, useRugcheck: false, useGecko: false, maxPositions: 8, maxPerChainPct: 100, confirmScans: 0, maxEntriesPerScan: 1 } });
+  e.running = true;
+  await e.scan();
+  assert.ok(e.positions.length <= 1, `positions ${e.positions.length}`);
   e.running = false; e.dispose();
 });

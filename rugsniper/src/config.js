@@ -18,7 +18,7 @@ export const chainLabel = id => CHAINS.find(c => c.id === id)?.label || id;
 
 export const DEFAULTS = {
   // --- Mode ---
-  settingsVersion: 6,
+  settingsVersion: 7,
   autoStart: true,            // le bot démarre tout seul à l'ouverture de l'app
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
   signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
@@ -61,7 +61,10 @@ export const DEFAULTS = {
   change5mMin: -5,
   change5mMax: 150,
   requireSocials: false,
-  minScore: 55,
+  minScore: 62,               // score minimum (le bot l'ajuste selon le marché, ses résultats et le nombre de positions)
+  confirmScans: 2,            // le bot attend N observations du prix avant d'acheter (0 = achat immédiat)
+  maxH1Pct: 400,              // refuse un token déjà monté de plus de X % sur 1 h
+  maxEntriesPerScan: 2,       // nouveaux achats max par cycle : il choisit les meilleurs, pas tous
 
   // --- Filtres anti-rug (on-chain) ---
   requireMintRevoked: true,
@@ -81,7 +84,7 @@ export const DEFAULTS = {
 
   // --- Le bot décide des prix ---
   autoPrice: true,            // cible, stop, trailing et durée calculés par le bot pour chaque token (selon le gain possible)
-  minRewardRisk: 2,           // n'achète que si gain possible ≥ X × risque
+  minRewardRisk: 2.5,         // n'achète que si gain possible ≥ X × risque
 
   // --- Sorties (utilisées seulement si « Le bot décide des prix » est désactivé) ---
   stopLossPct: 25,
@@ -106,6 +109,7 @@ const MIGRATIONS = {
   3: { scanSec: [10, 6], ageMinMin: [1, 0], ageMaxMin: [60, 30] },
   4: { scanSec: [6, 4], maxPositions: [3, 8] },
   5: { pollSec: [3, 2] },
+  7: { minScore: [55, 62], minRewardRisk: [2, 2.5] },
 };
 
 export function loadSettings() {
@@ -163,6 +167,9 @@ export const FIELDS = [
     ['change5mMax', 'Variation 5 min max (%)', 'num'],
     ['requireSocials', 'Exiger site / X / Telegram', 'bool'],
     ['minScore', 'Score minimum (0-100)', 'num'],
+    ['confirmScans', 'Observations du prix avant achat (0 = immédiat)', 'num'],
+    ['maxH1Pct', 'Refuser si déjà +X % sur 1 h', 'num'],
+    ['maxEntriesPerScan', 'Nouveaux achats max par cycle', 'num'],
   ]],
   ['Entrée : anti-rug (on-chain)', [
     ['requireMintRevoked', 'Mint authority révoquée', 'bool'],

@@ -54,15 +54,51 @@ export function marketRegime(radar) {
   return { name: 'neutre', breadth, scoreDelta: 0, sizeMult: 1, n: v.length };
 }
 
+// ------------------------------------------------------------------ mémoire des profils gagnants / perdants
+/** Étiquettes du « profil » d'un token à l'entrée (âge, taille, élan) : le bot apprend lesquelles perdent. */
+export function featOf(pair, m) {
+  const age = m.ageMin <= 3 ? 'âge <3 min' : m.ageMin <= 10 ? 'âge 3-10 min' : m.ageMin <= 30 ? 'âge 10-30 min' : 'âge 30 min+';
+  const mc = m.mcap < 15_000 ? 'mcap <15k' : m.mcap < 50_000 ? 'mcap 15-50k' : m.mcap < 150_000 ? 'mcap 50-150k' : 'mcap 150k+';
+  const c = pair.priceChange?.m5 ?? 0;
+  const ch = c < 0 ? '5 min <0%' : c < 15 ? '5 min 0-15%' : c < 40 ? '5 min 15-40%' : '5 min 40%+';
+  return [age, mc, ch];
+}
+
+export function featureStats(trades, windowN = 60) {
+  const out = {};
+  for (const x of trades.slice(0, windowN)) {
+    for (const f of x.feat || []) {
+      const o = (out[f] ||= { n: 0, sum: 0 });
+      o.n++; o.sum += tradePct(x);
+    }
+  }
+  for (const o of Object.values(out)) o.avg = o.sum / o.n;
+  return out;
+}
+
+/** Points de score selon l'historique de profils similaires (≥ 5 trades) : on punit plus vite qu'on ne récompense. */
+export function featureAdjust(feat, stats) {
+  let adj = 0;
+  const notes = [];
+  for (const f of feat || []) {
+    const st = stats?.[f];
+    if (!st || st.n < 5) continue;
+    const a = clamp(st.avg / 8, -5, 3);
+    adj += a;
+    if (Math.abs(a) >= 1.5) notes.push(`profil « ${f} » ${a > 0 ? '+' : ''}${a.toFixed(1)} pts (${st.n} trades, ${st.avg >= 0 ? '+' : ''}${st.avg.toFixed(0)}%)`);
+  }
+  return { adj: clamp(adj, -8, 4), notes };
+}
+
 export function brainContext({ trades, radar, minScore, now = Date.now() }) {
-  return { now, minScore, regime: marketRegime(radar), streak: streakAdjust(trades), chains: chainStats(trades), srcs: srcStats(trades) };
+  return { now, minScore, regime: marketRegime(radar), streak: streakAdjust(trades), chains: chainStats(trades), srcs: srcStats(trades), feats: featureStats(trades) };
 }
 
 /**
  * Décision pour un candidat. `live` = état courant des positions : { chainCounts, openSyms, maxPerChain }.
  * Retourne { skip, pass, score, minScore, sizeMult, notes }.
  */
-export function decide({ pair, m, src }, ctx, live = {}) {
+export function decide({ pair, m, src, feat }, ctx, live = {}) {
   const chain = pair.chainId || 'solana';
   const sym = String(pair.baseToken?.symbol || '').toLowerCase();
   const notes = [];
@@ -73,7 +109,10 @@ export function decide({ pair, m, src }, ctx, live = {}) {
   if (live.maxPerChain && (live.chainCounts?.[chain] || 0) >= live.maxPerChain) return { skip: `plafond de ${live.maxPerChain} positions sur ${chain} (diversification)`, notes };
 
   let sizeMult = ctx.regime.sizeMult * ctx.streak.sizeMult;
-  const minScore = ctx.minScore + ctx.regime.scoreDelta + ctx.streak.scoreDelta;
+  // Plus il y a de positions ouvertes, plus le bot est exigeant : il garde de la place pour les meilleures occasions.
+  const crowd = Math.max(0, (live.openCount || 0) - 2) * 3;
+  const minScore = ctx.minScore + ctx.regime.scoreDelta + ctx.streak.scoreDelta + crowd;
+  if (crowd) notes.push(`${live.openCount} positions ouvertes : seuil +${crowd}`);
   if (ctx.regime.name !== 'neutre') notes.push(`marché ${ctx.regime.name} (${Math.round(ctx.regime.breadth * 100)}% en hausse)`);
   if (ctx.streak.note) notes.push(ctx.streak.note);
 
@@ -83,6 +122,8 @@ export function decide({ pair, m, src }, ctx, live = {}) {
 
   const sb = srcBonus(ctx.srcs[src]);
   if (sb) notes.push(`source ${src} ${sb > 0 ? '+' : ''}${sb.toFixed(1)} pts`);
-  const score = m.score + sb;
+  const fa = featureAdjust(feat, ctx.feats);
+  notes.push(...fa.notes);
+  const score = m.score + sb + fa.adj;
   return { skip: null, pass: score >= minScore, score, minScore, sizeMult: clamp(sizeMult, 0.25, 1.8), notes };
 }

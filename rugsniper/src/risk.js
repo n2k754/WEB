@@ -129,7 +129,11 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
   // 5. Le bot juge que l'élan est retombé alors que la position est gagnante
   if (x && pnl >= 5 && sells >= 12 && sells > buys * 1.3)
     return { pct: 100, reason: `élan retombé ${sells}V/${buys}A (pnl ${pnl.toFixed(1)}%)` };
-  // 6. Durée max (prolongée tant que le token reste fort)
+  // 6. Position qui ne va nulle part : on libère la place pour une meilleure occasion
+  const holdLimit0 = x ? x.maxHoldMin : s.maxHoldMin;
+  if (x && heldMin >= Math.max(6, holdLimit0 * 0.5) && Math.abs(pnl) <= 4 && peakPnl < 10)
+    return { pct: 100, reason: `stagnation (${pnl.toFixed(1)}% après ${Math.round(heldMin)} min)` };
+  // 7. Durée max (prolongée tant que le token reste fort)
   const strong = x && pnl > 10 && fromPeak < 8 && buys > sells;
   const holdLimit = (x ? x.maxHoldMin : s.maxHoldMin) * (strong ? 1.6 : 1);
   if (heldMin >= holdLimit) return { pct: 100, reason: `durée max (${pnl.toFixed(1)}%)` };

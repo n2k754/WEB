@@ -63,7 +63,7 @@ test('élan retombé : le bot sort d’une position gagnante quand les vendeurs 
 test('durée prolongée tant que le token reste fort', () => {
   const p = pos(plan, { openedAt: now - 25 * 60000, peakPrice: 1.3, lastPrice: 1.3 });
   assert.equal(exitDecision(p, mk(80, 40), 1.3, DEFAULTS, now), null);                 // fort : limite 32 min
-  assert.match(exitDecision(pos(plan, { openedAt: now - 25 * 60000 }), mk(), 1.0, DEFAULTS, now).reason, /durée/); // pas fort : 20 min
+  assert.match(exitDecision(pos(plan, { openedAt: now - 25 * 60000 }), mk(), 1.0, DEFAULTS, now).reason, /durée|stagnation/); // pas fort : 20 min
 });
 
 test('sans plan (ou « le bot décide » désactivé) : seuils fixes des Réglages', () => {

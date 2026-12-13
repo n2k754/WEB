@@ -268,7 +268,9 @@ export function updateCockpit(engine, settings) {
       const info = st ? `${st.n}T · ${Math.round(st.winRate * 100)}% · ${st.avg >= 0 ? '+' : ''}${st.avg.toFixed(0)}%` : 'NOUVELLE';
       return `<div class="bar br"><span class="mono tiny">${esc(c.label)}${counts[c.id] ? ` <b>${counts[c.id]}</b>` : ''}</span><div class="track"><i style="width:${clamp(w / 1.6 * 100, 8, 100).toFixed(0)}%;background:${color}"></i></div><b class="mono tiny">${paused ? 'PAUSE' : '×' + w.toFixed(2)}</b></div><div class="brsub mono tiny muted">${info}</div>`;
     }).join('');
-    $('ck-brain').innerHTML = (ctx.streak.note ? `<div class="mono tiny brnote">${esc(ctx.streak.note)}</div>` : '') + rows;
+    const f = engine.funnel || {};
+    const fun = f.analysed ? `<div class="brnote mono tiny">ENTONNOIR · ${f.analysed} ANALYSÉS → −${f.filtered} FILTRES → −${f.quality} QUALITÉ → −${f.timing} TIMING → −${f.brain} CERVEAU → <b>${f.bought} ACHETÉS</b></div>` : '';
+    $('ck-brain').innerHTML = fun + (ctx.streak.note ? `<div class="mono tiny brnote">${esc(ctx.streak.note)}</div>` : '') + rows;
   }
 
   // carte de liquidité
