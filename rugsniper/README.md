@@ -165,6 +165,33 @@ C'est de la **détection seulement**. Profiter d'un écart demande :
 
 Le bot ne trade donc pas ces écarts : il trade les memecoins. Tu peux masquer ce panneau dans Réglages.
 
+## Day trader actions US automatique (version PC)
+
+Le bot PC trade aussi les **actions américaines**, tout seul, pendant la séance de Wall Street (15 h 30 à 22 h, heure de Paris). Il reprend la méthode des skills « Day Trader » de Jake Schincariol (licence MIT), réécrite en JavaScript pour tourner dans le bot sans Python. Chaque minute, il enchaîne :
+
+1. **Scanner** : il surveille ta liste d'actions et attend qu'une bougie de 5 minutes **clôture au-dessus du range des 15 premières minutes** (cassure d'ouverture).
+2. **Plan de sortie** : stop au milieu du range, objectif à 2 fois le risque, et tout est clôturé à 15 h 55 (New York).
+3. **Time Machine** : il rejoue le reste de la séance **10 000 fois** à partir des bougies de l'action sur 60 jours. Il rejoue aussi la même règle sur chaque séance passée. Pas d'achat si c'est un pile ou face.
+4. **Taille** : nombre d'actions entières, limité par ta perte max par trade, ta part max et tes liquidités.
+5. **Risque** : perte max par trade et par jour, nombre de trades, fenêtre horaire, marché ouvert, une action par jour. Le contrôle donne PASS ou BLOCK.
+6. **Ordre** : un ordre « bracket » chez Alpaca (achat, stop et objectif posés en même temps chez le courtier), ou un achat simulé.
+
+**Modes** (boutons du panneau « Actions US ») :
+
+- **Simulation** (par défaut) : aucun compte, données Yahoo Finance gratuites, argent fictif.
+- **Alpaca papier** : un compte gratuit sur alpaca.markets, en argent fictif chez un vrai courtier. Clique sur « Clés Alpaca » et colle les clés du compte *Paper*.
+- **Alpaca réel** : uniquement après avoir tapé « REEL ». Le bot passe alors ses ordres seul. Teste d'abord plusieurs semaines en papier.
+
+Les clés Alpaca restent sur ton PC (`rugsniper/data/alpaca.json`, ou les variables `APCA_API_KEY_ID` / `APCA_API_SECRET_KEY`). Elles ne sont jamais renvoyées au navigateur.
+
+À savoir :
+
+- **Avec 25 $**, beaucoup d'actions sont trop chères pour une action entière. Alpaca refuse les fractions dans un ordre bracket. Le bot ignore donc les actions trop chères, et une perte max de 1 $ par trade n'autorise que des stops serrés.
+- Ouvrir un compte Alpaca dépend de ton pays : vérifie que la France est acceptée.
+- La règle « pattern day trader » (25 000 $) a été supprimée par la FINRA en 2026, mais certains courtiers l'appliquent encore pendant la transition. Active « Respecter la règle pattern day trader » si c'est ton cas.
+- Les chiffres du Time Machine viennent du passé de l'action : ce n'est pas une prédiction. Une annonce de résultats, une nouvelle ou une suspension peuvent tout changer.
+- Les données viennent de Yahoo Finance (non officiel, peut avoir du retard) ou d'Alpaca (flux IEX gratuit).
+
 ## Contrôle avant le réel
 
 Avant de passer en argent réel, le bot vérifie ce que la simulation prouve vraiment. Le contrôle est affiché dans le panneau Mission, dans l'onglet Wallet et dans la confirmation du mode réel :

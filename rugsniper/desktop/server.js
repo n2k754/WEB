@@ -25,6 +25,7 @@ const { BtcWatch } = await import('../src/btcmarkets.js');
 const { computeMission } = await import('../src/mission.js');
 const { goLiveCheck } = await import('../src/golive.js');
 const { Feeds } = await import('./feeds.js');
+const { StockEngine, STOCK_DEFAULTS, STOCK_FIELDS } = await import('../src/stocks/engine.js');
 
 // ------------------------------------------------------------------ réglages PC
 const DESKTOP_DEFAULTS = {
@@ -33,12 +34,13 @@ const DESKTOP_DEFAULTS = {
   radarMax: 220,           // tokens affichés sur la carte de liquidité
   useNarratives: true,
   narrativeMaxBonus: 15,
+  ...STOCK_DEFAULTS,       // day trader actions US (PC seulement)
 };
 const DESKTOP_FIELDS = [['PC : carte & narratives', [
   ['radarMax', 'Tokens affichés sur la carte', 'num'],
   ['useNarratives', 'Bonus narratives & actualité', 'bool'],
   ['narrativeMaxBonus', 'Bonus narrative max (points)', 'num'],
-]]];
+]], STOCK_FIELDS];
 let settings = { ...loadSettings() };
 // Première ouverture sur PC : valeurs PC (plus de tokens en même temps que sur le téléphone). Ensuite, tes réglages priment.
 if (!settings.desktopInit) { Object.assign(settings, DESKTOP_DEFAULTS); settings.desktopInit = 1; }
@@ -48,6 +50,12 @@ saveSettings(settings);
 
 // ------------------------------------------------------------------ état
 const logs = [];
+// Clés Alpaca : sur ce PC seulement (fichier du dossier data, ou variables APCA_API_KEY_ID / APCA_API_SECRET_KEY). Jamais renvoyées au navigateur.
+const ALPACA = join(DATA, 'alpaca.json');
+function alpacaKeys() {
+  if (process.env.APCA_API_KEY_ID && process.env.APCA_API_SECRET_KEY) return { keyId: process.env.APCA_API_KEY_ID, secret: process.env.APCA_API_SECRET_KEY };
+  try { return JSON.parse(readFileSync(ALPACA, 'utf8')); } catch { return null; }
+}
 const logKey = e => `${e.svc}|${e.level}|${String(e.msg).replace(/[\d.,]+/g, '#')}`;
 function addLog(msg, level = 'info', svc = 'bot') {
   const e = typeof msg === 'object' ? msg : { t: Date.now(), msg, level, svc };
@@ -90,6 +98,13 @@ function buildEngine() {
   if (wasRunning) engine.start().catch(e => addLog(e.message, 'err'));
 }
 buildEngine();
+
+// Day trader actions US : scanner → plan → Time Machine → taille → risque → ordre (simulation interne par défaut)
+const stocks = new StockEngine({ settings, keys: alpacaKeys(), log: (m, l) => addLog(m, l, 'stock') });
+const syncStocks = () => {
+  stocks.s = settings; stocks.keys = alpacaKeys();
+  if (settings.stocksOn !== false && !process.env.RUGSNIPER_OFFLINE) stocks.start(); else stocks.stop();
+};
 
 // Bitcoin en direct sur 50+ marchés (affichage et détection des écarts seulement)
 const btc = new BtcWatch({ log: m => addLog(m, 'warn') });
@@ -187,6 +202,7 @@ function snapshot() {
     stats: { ...engine.stats, watching: engine.watch.size },
     mission: mission(),
     golive: golive(),
+    stocks: stocks.snapshot(),
     btc: settings.btcMarkets === false ? null : { status: btc.status, data: btc.data && { ...btc.data, markets: btc.data.markets.slice(0, 40) }, history: btc.history.slice(-120) },
     capital: { slots: engine.maxSlots(), minStake: minStakeSol(settings), roundTrip: roundTripCostSol(settings), maxFeePct: settings.maxFeePct },
     tracker: tracker(),
@@ -209,13 +225,31 @@ const actions = {
   async settings({ values }) {
     for (const [k, v] of Object.entries(values || {})) {
       if (!(k in DEFAULTS) && !(k in DESKTOP_DEFAULTS)) continue;
-      if (['mode', 'signer', 'settingsVersion'].includes(k)) continue;
+      if (['mode', 'signer', 'settingsVersion', 'stocksBroker'].includes(k)) continue;   // stocksBroker : bouton dédié (confirmation pour le réel)
       settings[k] = typeof DEFAULTS[k] === 'number' || typeof DESKTOP_DEFAULTS[k] === 'number' ? Number(v) : typeof (DEFAULTS[k] ?? DESKTOP_DEFAULTS[k]) === 'boolean' ? !!v : String(v);
     }
-    saveSettings(settings); buildEngine(); syncBtc();
+    saveSettings(settings); buildEngine(); syncBtc(); syncStocks();
   },
   async resetPaper() { if (engine.running) throw new Error('Arrête le bot d’abord'); engine.resetPaper(); engine.makeTrader(); series.equity = []; },
   async missionReset() { engine.missionReset(); },
+  async alpacaKeys({ keyId, secret }) {
+    keyId = String(keyId || '').trim(); secret = String(secret || '').trim();
+    if (!/^[A-Z0-9]{16,40}$/i.test(keyId) || secret.length < 20) throw new Error('Clés Alpaca invalides (Key ID + Secret Key, depuis app.alpaca.markets)');
+    writeFileSync(ALPACA, JSON.stringify({ keyId, secret }), { mode: 0o600 });
+    syncStocks();
+    const acc = await stocks.broker()?.account().catch(e => { throw new Error(`Clés enregistrées, mais Alpaca refuse : ${e.message}`); });
+    return { ok: true, account: acc ? { cash: acc.cash, status: acc.status } : null };
+  },
+  async alpacaForget() { if (existsSync(ALPACA)) unlinkSync(ALPACA); settings.stocksBroker = 'sim'; saveSettings(settings); syncStocks(); },
+  async stocksMode({ mode, confirm }) {
+    if (!['sim', 'alpaca-paper', 'alpaca-live'].includes(mode)) throw new Error('Mode inconnu');
+    if (stocks.state.positions.some(p => p.open)) throw new Error('Clôture d’abord les positions actions en cours');
+    if (mode !== 'sim' && !alpacaKeys()) throw new Error('Ajoute d’abord tes clés Alpaca');
+    if (mode === 'alpaca-live' && confirm !== 'REEL') throw new Error('Confirmation manquante pour l’argent réel');
+    settings.stocksBroker = mode; saveSettings(settings); syncStocks();
+  },
+  async stocksFlatten() { await stocks.flattenAll(); },
+  async stocksResetSim() { if (stocks.state.positions.some(p => p.open && p.broker === 'sim')) throw new Error('Clôture d’abord les positions simulées'); stocks.resetSim(); },
   async sellAll() { await engine.panicSellAll(); },
   async sell({ id }) {
     const p = engine.positions.find(x => x.id === id);
@@ -311,6 +345,7 @@ server.listen(PORT, '127.0.0.1', async () => {
   if (process.env.RUGSNIPER_OFFLINE) return;   // tests : aucun accès réseau
   feeds.start();
   syncBtc();
+  syncStocks();
   await sample();
   if (settings.autoStart && !process.env.RUGSNIPER_NO_AUTOSTART) {
     actions.start().then(() => addLog('Démarrage automatique', 'ok')).catch(e => addLog(`Démarrage auto en attente : ${e.message}`, 'warn'));

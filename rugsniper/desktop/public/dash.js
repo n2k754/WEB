@@ -293,6 +293,7 @@ function render() {
   renderDecisions();
   renderMission();
   renderBtc();
+  renderStocks();
   // journal
   const lv = l => (l.level === 'ok' ? 'ok' : l.level === 'err' || l.level === 'error' ? 'err' : l.level === 'warn' ? 'warn' : '');
   $('#log').html = S.logs.map(l => `<div class="${lv(l)}"><span class="muted">${hhmm(l.t)}</span><span class="svc">${esc(l.svc)}</span><span>${esc(l.msg)}${l.n > 1 ? ` <span class="rep">×${l.n}</span>` : ''}</span></div>`).join('');
@@ -401,6 +402,59 @@ function renderBtc() {
   $('#btcGaps').html = '<small class="muted">Écart max entre marchés au fil du temps (%) · meilleurs écarts « acheter ici → vendre là » :</small>' + (d.gaps.length ? d.gaps.map(g => `<div class="gap${g.covers ? ' hot' : ''}">${g.covers ? '⚡' : '·'} ${esc(g.buy.name)} ${usd2(g.buy.price)} → ${esc(g.sell.name)} ${usd2(g.sell.price)} · écart ${pct(g.grossPct, 3)} · après frais <b>${pct(g.netPct, 3)}</b>${g.bridge ? ' · bridge entre chaînes' : ''}${g.fresh ? '' : ' · donnée ancienne'}</div>`).join('') : '<small class="muted">Aucun écart notable.</small>');
   $('#btcMarkets').html = d.markets.map(m => `<div><span><a href="${link(m.url)}" target="_blank" rel="noopener">${esc(m.name)}</a> <span class="muted">${esc(m.pair)}</span></span><span>${usd2(m.price)}</span><span class="${Math.abs(m.devPct) > 0.1 ? 'neg' : 'muted'}">${pct(m.devPct, 2)}</span></div>`).join('');
 }
+// ------------------------------------------------------------------ actions US
+const usdS = n => (n == null ? '—' : `${n < 0 ? '−' : ''}$${fmt(Math.abs(n), 2)}`);
+function renderStocks() {
+  const X = S.stocks;
+  $('#pStocks').hidden = !X;
+  if (!X) return;
+  const st = X.status;
+  $('#stChip').textContent = !X.on ? '○ ARRÊTÉ' : st.open ? `● MARCHÉ OUVERT · ${st.time} NY` : '○ MARCHÉ FERMÉ';
+  const cap = X.capital;
+  const next = st.nextOpenMs ? new Date(st.nextOpenMs).toLocaleString('fr-FR', { weekday: 'long', hour: '2-digit', minute: '2-digit' }) : '—';
+  const d = X.day || {};
+  $('#stHead').html = [
+    `<span class="${X.live ? 'warn' : ''}">MODE <b>${esc(X.modeLabel)}</b></span>`,
+    `<span>NEW YORK <b>${esc(st.time)}</b> · ${esc(st.reason)}${st.open ? ` · tout clôturé à ${esc(st.flatBy)}` : ` · ouverture ${esc(next)} (heure de ton PC)`}</span>`,
+    cap ? `<span>CAPITAL <b>${usdS(cap.equity)}</b>${cap.cash != null ? ` · liquidités ${usdS(cap.cash)}` : ''}${cap.daytrades != null ? ` · day trades 5 j : ${cap.daytrades}` : ''}</span>` : '',
+    `<span>AUJOURD’HUI <b class="${(d.pnl || 0) >= 0 ? 'pos' : 'neg'}">${usdS(d.pnl || 0)}</b> · risque ${usdS(d.riskUsed || 0)} / ${usdS(d.limit)} · trades ${d.entries || 0}/${d.maxTrades}</span>`,
+    `<span>TOTAL <b class="${X.pnlTotal >= 0 ? 'pos' : 'neg'}">${usdS(X.pnlTotal)}</b> · ${X.wins}/${X.n} gagnants</span>`,
+    X.err ? `<span class="warn">⚠ ${esc(X.err)}</span>` : '',
+    st.calendarKnown ? '' : '<span class="warn">calendrier NYSE inconnu pour cette année</span>',
+  ].join('');
+  const icon = ok => (ok ? '<span class="v1">✓</span>' : '<span class="v-1">✗</span>');
+  $('#stDecisions').html = X.decisions.length ? X.decisions.map(x => `<div class="dec">
+      <div class="hd"><span><span class="tag ${x.verdict}">${x.verdict.toUpperCase()}</span> <b class="t">${esc(x.sym)}</b></span><small class="muted">${hhmm(x.t)}</small></div>
+      ${x.checks.map(c => `<div class="ck">${icon(c.ok)}<span>${esc(c.k)}</span><span title="${esc(c.txt)}">${esc(c.txt)}</span></div>`).join('')}
+      ${x.verdict !== 'achat' ? `<div class="ck"><span></span><span class="v-1">Raison</span><span title="${esc(x.why)}">${esc(x.why)}</span></div>` : ''}</div>`).join('')
+    : `<small class="muted">Aucune cassure analysée pour l’instant. ${st.open ? 'Le bot surveille les actions de ta liste et attend qu’une bougie de 5 min clôture au-dessus du range des 15 premières minutes.' : 'Le day trader démarre seul à l’ouverture de Wall Street (15 h 30, heure de Paris).'} Chaque cassure passe ensuite le Time Machine (10 000 rejeux), la taille et le contrôle de risque avant tout ordre.</small>`;
+  const pos = X.positions.map(p => `<div class="st-w"><b>${esc(p.symbol)}</b><span>${p.qty} × ${fmt(p.entry, 2)} · stop ${fmt(p.stop, 2)} · objectif ${fmt(p.target, 2)}${p.price ? ` · maintenant ${fmt(p.price, 2)}` : ''}</span><span class="${p.price >= p.entry ? 'pos' : 'neg'}">${p.price ? usdS((p.price - p.entry) * p.qty) : 'ouverte'}</span></div>`);
+  const tr = X.trades.slice(0, 12).map(t => `<div class="st-w"><b>${esc(t.symbol)}</b><span>${esc(t.date)} · ${t.qty} × ${fmt(t.entry, 2)} → ${fmt(t.exit, 2)} · ${esc(t.reason)}</span><span class="${t.pnl >= 0 ? 'pos' : 'neg'}">${usdS(t.pnl)}</span></div>`);
+  $('#stPositions').html = [...pos, ...tr].join('') || '<small class="muted">Aucun trade d’actions pour l’instant.</small>';
+  $('#stWatch').html = X.watch.map(w => `<div class="st-w"><b>${esc(w.sym)}</b><span title="${esc(w.why)}">${esc(w.why || w.state)}</span><span>${w.price ? fmt(w.price, 2) : ''}</span></div>`).join('') || '<small class="muted">La liste se remplit pendant la séance de New York.</small>';
+  document.querySelectorAll('#stMode button').forEach(b => b.classList.toggle('on', b.dataset.m === X.mode));
+}
+$('#stMode').onclick = e => {
+  const m = e.target.dataset.m; if (!m || !S?.stocks || m === S.stocks.mode) return;
+  if (m !== 'sim' && !S.stocks.hasKeys) { toast('Ajoute d’abord tes clés Alpaca (bouton « Clés Alpaca »)', 5000); return; }
+  if (m === 'alpaca-live') {
+    const typed = prompt('ARGENT RÉEL : le bot achètera et vendra des actions seul sur ton compte Alpaca, sans te demander à chaque ordre. Tu peux perdre la somme engagée.\n\nVérifie d’abord en « Alpaca papier » pendant plusieurs semaines.\n\nTape REEL pour confirmer :');
+    if (typed !== 'REEL') return;
+    act('stocksMode', { mode: m, confirm: 'REEL' }, 'Actions US : argent réel activé');
+    return;
+  }
+  act('stocksMode', { mode: m }, m === 'sim' ? 'Actions US : simulation' : 'Actions US : compte papier Alpaca');
+};
+$('#stKeys').onclick = () => S && dialog(`<h3>CLÉS ALPACA</h3>
+  <p class="muted" style="font-size:12px">Crée un compte gratuit sur alpaca.markets, puis dans le tableau de bord <b>Paper Trading</b> → API Keys → Generate. Les clés restent sur ce PC (dossier data) et ne sont jamais affichées ni envoyées ailleurs qu’à Alpaca. Pour le réel, il faut les clés du compte réel.</p>
+  <label class="f"><span>API Key ID</span><input type="text" name="keyId" autocomplete="off" required></label>
+  <label class="f"><span>Secret Key</span><input type="password" name="secret" autocomplete="off" required></label>
+  ${S.stocks?.hasKeys ? '<p class="muted" style="font-size:12px">Des clés sont déjà enregistrées : en valider de nouvelles les remplace. <a href="#" id="stForget">Effacer les clés</a></p>' : ''}`,
+fd => act('alpacaKeys', { keyId: fd.get('keyId'), secret: fd.get('secret') }, 'Clés Alpaca enregistrées et vérifiées'));
+document.addEventListener('click', e => { if (e.target.id === 'stForget') { e.preventDefault(); if (confirm('Effacer les clés Alpaca de ce PC ?')) act('alpacaForget', {}, 'Clés effacées').then(() => $('#dlg').close()); } });
+$('#stFlat').onclick = () => { if (confirm('Clôturer toutes les positions actions maintenant ?')) act('stocksFlatten', {}, 'Positions actions clôturées'); };
+$('#stReset').onclick = () => { if (confirm('Remettre la simulation actions à zéro (capital de départ, historique effacé) ?')) act('stocksResetSim', {}, 'Simulation actions remise à zéro'); };
+
 $('#btnMission').onclick = () => { if (confirm('Nouveau départ de la mission ? Le capital actuel devient la référence et les frais repartent de zéro.')) act('missionReset', {}, 'Mission : nouveau départ'); };
 
 // ------------------------------------------------------------------ dialogues
