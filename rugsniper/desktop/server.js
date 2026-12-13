@@ -24,6 +24,7 @@ const W = await import('../src/wallet.js');
 const { BtcWatch } = await import('../src/btcmarkets.js');
 const { computeMission } = await import('../src/mission.js');
 const { goLiveCheck } = await import('../src/golive.js');
+const { perfStats } = await import('../src/perf.js');
 const { Feeds } = await import('./feeds.js');
 const { StockEngine, STOCK_DEFAULTS, STOCK_FIELDS } = await import('../src/stocks/engine.js');
 const { DSWatch, DS_DEFAULTS, DS_FIELDS } = await import('../src/dstruct/watch.js');
@@ -217,6 +218,7 @@ function snapshot() {
     tracker: tracker(),
     wallet: { exists: !!w, pubkey: w?.pubkey || null, unlocked: !!keypair, remembered: existsSync(KEEP) },
     market: { id: settings.market, on: marketOn() },
+    perf: perfStats(engine.state.trades.filter(t => t.mode === settings.mode), settings),
     settings,
     fields: [...DESKTOP_FIELDS, ...FIELDS],
   };

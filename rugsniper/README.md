@@ -119,6 +119,20 @@ Le bot suit les memecoins pump.fun **trade par trade** (WebSocket PumpPortal), s
 
 Réglages : groupe **pump.fun en temps réel**.
 
+## Mode très sélectif et « Est-ce que ça marche ? »
+
+**Mode très sélectif** (activé par défaut, Réglages → « Mode très sélectif ») : le bot n'achète que les meilleurs memecoins. Ses seuils s'appliquent par-dessus tes réglages, et c'est toujours le plus exigeant qui compte (`src/selective.js`) :
+- note ≥ 74, au moins 30 acheteurs en 5 min, achats ≥ 1,5 × ventes, volume 5 min ≥ 5 000 $, liquidité ≥ 10 000 $ (hors courbes pump.fun) ;
+- gain possible ≥ 3 × le risque, et seulement le top 25 % des candidats récents ;
+- pas de token déjà à +200 % sur 1 h ni en pleine chandelle verticale (+80 % en 5 min) ;
+- le créateur vend ne serait-ce que 1 % de ses tokens : écarté.
+
+Tes valeurs ne sont jamais écrasées : décoche le mode et elles reviennent.
+
+**Sniping plus rapide sur pump.fun** : un token qui vient de naître entre dans l'analyse dès sa première rafale d'achats, sans attendre le cycle suivant. Les tokens pump.fun sont revus toutes les 1 à 1,5 s, avec une confirmation de prix en 1,2 s, puisque leur prix est suivi trade par trade.
+
+**Est-ce que ça marche ?** (vue cerveau, sur PC) : résultat net frais compris, % de trades gagnants, gain moyen et perte moyenne, rapport gains ÷ pertes, 20 derniers trades, et un verdict honnête. Il n'y a pas de verdict avant 20 trades, et la vue compare les trades pris en mode sélectif à ceux d'avant. Le critère, c'est le **résultat net**, pas le % de gagnants : 19 petits gains et 1 grosse perte font 95 % de gagnants… et un compte perdant. Aucune stratégie ne garantit de gagner.
+
 ## Le meilleur token, avec une mise adaptée à ton capital
 
 - **Beaucoup de tokens en même temps** :

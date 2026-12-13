@@ -520,7 +520,7 @@ function render() {
     live = S.mode === 'live';
     mode = live ? 'ARGENT RÉEL' : 'SIMULATION · argent fictif';
     head = on ? `Le cerveau analyse ${all.length} ${mk.what} en direct.` : 'Le cerveau est en pause : il n’achète rien.';
-    sub = on ? `<b>${k('go')}</b> prometteurs · <b>${k('wait')}</b> en observation · <b>${S.positions.length}</b> position${S.positions.length > 1 ? 's' : ''} ouverte${S.positions.length > 1 ? 's' : ''}. Il achète et revend seul selon tes règles.`
+    sub = on ? `<b>${k('go')}</b> prometteurs · <b>${k('wait')}</b> en observation · <b>${S.positions.length}</b> position${S.positions.length > 1 ? 's' : ''} ouverte${S.positions.length > 1 ? 's' : ''}. ${S.settings.selective !== false ? 'Mode très sélectif : il n’achète que les meilleurs, dès les premières secondes sur pump.fun.' : 'Il achète et revend seul selon tes règles.'}`
       : `Appuie sur Démarrer pour qu’il cherche des ${mk.what} à acheter.${S.positions.length ? ' Les positions ouvertes restent surveillées et seront vendues selon les règles.' : ''}`;
     const solPx = S.sol?.at(-1)?.[1];
     kpis = [['Argent disponible', `${fmt(S.balance, 3)} SOL`, solPx ? `≈ ${usd(S.balance * solPx)}` : ''],
@@ -557,8 +557,34 @@ function render() {
   $('#legend').html = Object.entries(LEGEND[legendKey()]).map(([c, l]) => `<span><i style="background:${CAT[c].c};box-shadow:0 0 8px ${CAT[c].c}"></i>${esc(l)} (${k(c)})</span>`).join('');
   $('#count').html = `${all.length} neurone${all.length > 1 ? 's' : ''}<br>${S.feeds?.pump?.status && isCrypto(m) ? `pump.fun : ${esc(S.feeds.pump.status)}` : ''}`;
   renderPositions(m);
+  renderPerf(m);
   renderJournal(m);
   renderDetail();
+}
+
+// « Est-ce que ça marche ? » : chiffres réels des trades terminés, frais compris
+function renderPerf(m) {
+  const box = $('#perf');
+  box.style.display = isCrypto(m) && S.perf ? '' : 'none';
+  if (!isCrypto(m) || !S.perf) return;
+  const sel = S.settings.selective !== false;
+  const P = sel && S.perf.selective.n ? S.perf.selective : S.perf.all;
+  const v = P.verdict, col = { good: 'var(--green)', meh: 'var(--yellow)', bad: 'var(--red)', wait: 'var(--muted)' }[v.level];
+  const unit = S.mode === 'live' ? 'SOL réels' : 'SOL (simulation)';
+  const cmp = S.perf.selective.n && S.perf.other.n
+    ? `<p class="muted" style="font-size:12.5px;margin:8px 0 0">Avant le mode sélectif : ${S.perf.other.winRate} % gagnants, ${sgn(S.perf.other.net, 3)} SOL sur ${S.perf.other.n} trades.</p>` : '';
+  box.html = `<h3>Est-ce que ça marche ?</h3>
+    <button class="btn" data-selective="${sel ? 0 : 1}" style="width:100%;margin-bottom:10px;${sel ? 'border-color:var(--violet);color:var(--violet)' : ''}">${sel ? '🎯 Mode très sélectif : ACTIVÉ' : 'Mode très sélectif : désactivé (clique pour l’activer)'}</button>
+    ${P.n ? `<div class="facts">
+      <div><small>Résultat net (frais compris)</small><b class="${cls(P.net)}">${sgn(P.net, 3)} ${unit}</b></div>
+      <div><small>Trades gagnants</small><b>${P.winRate} %</b> <small>${P.wins}/${P.n}</small></div>
+      <div><small>Gain moyen</small><b class="pos">${P.avgWinPct == null ? '—' : `${sgn(P.avgWinPct, 1)} %`}</b></div>
+      <div><small>Perte moyenne</small><b class="neg">${P.avgLossPct == null ? '—' : `${sgn(P.avgLossPct, 1)} %`}</b></div>
+      <div><small>Gains ÷ pertes</small><b class="${P.profitFactor == null || P.profitFactor >= 1 ? 'pos' : 'neg'}">${P.profitFactor == null ? '∞' : fmt(P.profitFactor, 2)}</b> <small>&gt; 1 = gagnant</small></div>
+      <div><small>20 derniers trades</small><b>${P.last20 ? `${P.last20.winRate} % · ${sgn(P.last20.net, 3)}` : '—'}</b></div>
+    </div>` : ''}
+    <div class="verdict" style="color:${col}"><span style="color:var(--text)">${esc(v.text)}</span></div>
+    <p class="muted" style="font-size:12.5px;margin:0">Ce qui compte, c’est le <b>résultat net</b>, pas le % de trades gagnants. Aucune stratégie ne gagne à tous les coups.</p>${cmp}`;
 }
 
 function renderPositions(m) {
@@ -596,7 +622,7 @@ function renderJournal(m) {
 
 // ------------------------------------------------------------------ clics
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-market],[data-sell],[data-pick],#power,#sellAll');
+  const t = e.target.closest('[data-market],[data-sell],[data-pick],[data-selective],#power,#sellAll');
   if (!t) return;
   if (t.id === 'power') {
     const on = S?.market?.on;
@@ -608,6 +634,9 @@ document.addEventListener('click', e => {
     act('market', { id: t.dataset.market }, `Marché : ${MARKETS.find(x => x.id === t.dataset.market).name}`);
   } else if (t.dataset.sell) {
     if (confirm('Vendre cette position maintenant ?')) act('sell', { id: t.dataset.sell }, 'Ordre de vente envoyé');
+  } else if (t.dataset.selective) {
+    const on = t.dataset.selective === '1';
+    act('settings', { values: { selective: on } }, on ? 'Mode très sélectif activé : seulement les meilleurs memecoins' : 'Mode très sélectif désactivé');
   } else if (t.id === 'sellAll') {
     if (confirm('Vendre TOUTES les positions maintenant ?')) act('sellAll', {}, 'Ventes envoyées');
   } else if (t.dataset.pick) { sel = t.dataset.pick; const n = nodes.get(sel); if (n) n.flash = 1; renderDetail(); }

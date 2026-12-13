@@ -2,6 +2,7 @@
 import { discoverTokens, fetchPairs, fetchCandles, priceInSol, solUsd, configureChains, rememberChain, chainOf, enabledChains } from './dex.js';
 import { brainContext, decide, featOf } from './brain.js';
 import { riskGate } from './riskgate.js';
+import { selectiveView, isSelective, SELECTIVE_DEV_SELL_PCT } from './selective.js';
 import { qualityCheck } from './quality.js';
 import { recordSample, timingDecision } from './timing.js';
 import { evmSafetyCheck } from './evm.js';
@@ -50,7 +51,7 @@ export class Engine {
     this.hooks = hooks;
     this.pump = hooks.pump || null;
     this.stats = { analyzed: 0, checked: 0, rejected: 0, bought: 0, scanMs: 0, checkMs: 0 };
-    this.s = settings;
+    this.s = selectiveView(settings); // mode très sélectif : seuils plus exigeants par-dessus tes réglages
     configureJupiter(settings);
     this.signer = signer; // keypairSigner (bot) ou phantomSigner, null en simulation
     this.onUpdate = onUpdate || (() => {});
@@ -215,14 +216,24 @@ export class Engine {
     return this.pump.pairOf(mint, sol, Date.now(), maxIdleMs);
   }
 
-  /** Rafale d'achats sur un token suivi : analysé tout de suite, sans attendre le prochain cycle. */
+  /** Créateur qui vend : seuil de blocage (mode sélectif : la moindre vente). */
+  devBlockPct() { return isSelective(this.s) ? SELECTIVE_DEV_SELL_PCT : DEV_SELL_BLOCK_PCT; }
+
+  /**
+   * Rafale d'achats sur un token pump.fun : analysé tout de suite, sans attendre le prochain cycle.
+   * Sniping : un token qui vient de naître et qui n'est pas encore dans la liste suivie y entre directement.
+   */
   poke(mint) {
     if (!this.running || this.s.pumpFastEntry === false || this.s.pumpTape === false) return;
-    const w = this.watch.get(mint);
+    let w = this.watch.get(mint);
+    if (!w && this.s.pumpLive !== false && !this.blacklist.has(mint)) {
+      w = { src: 'pump.fun live', chain: 'solana', firstSeen: Date.now(), nextCheck: 0 };
+      this.watch.set(mint, w);
+    }
     if (!w || this.analyzing.has(mint) || this.opening.has(mint) || this.busy.has(mint)) return;
     w.nextCheck = 0;
     const now = Date.now();
-    if (now - (this.lastWake || 0) >= 400 && this.wake('scan')) this.lastWake = now;
+    if (now - (this.lastWake || 0) >= 150 && this.wake('scan')) this.lastWake = now;
   }
 
   /**
@@ -388,7 +399,7 @@ export class Engine {
       if (!pair) { w.nextCheck = now + 30_000; continue; }
       recordSample(w, pair, now);
       const m0 = marketCheck(pair, s, now);
-      if ((pair.live?.devSoldPct ?? 0) >= DEV_SELL_BLOCK_PCT) { m0.pass = false; m0.fails.push(`le créateur a vendu ${pair.live.devSoldPct}% de ses tokens`); }
+      if ((pair.live?.devSoldPct ?? 0) >= this.devBlockPct()) { m0.pass = false; m0.fails.push(`le créateur a vendu ${pair.live.devSoldPct}% de ses tokens`); }
       else if (pair.live) m0.reasons.push(`pump.fun en direct (${pair.live.buyers5} acheteurs/5 min, courbe ${pair.live.curvePct}%)`);
       const boost = this.hooks.scoreBoost?.(pair, m0); // narratives/actualité (PC)
       if (boost?.bonus) { m0.score = Math.min(100, m0.score + boost.bonus); m0.reasons.push(...boost.tags); }
@@ -399,7 +410,7 @@ export class Engine {
       this.pushRadar({ mint, pair, src: w.src, ...m0, stage: live ? 'simulation seulement' : m0.pass ? 'candidat' : 'filtré' });
       if (m0.pass) passed++;
       if (live) { w.nextCheck = now + 60_000; continue; }
-      const retryIn = pair.live ? 3_000 : m0.ageMin <= 10 ? 8_000 : 20_000; // flux en direct : revu souvent, sans coût réseau // sniper : les tokens très jeunes sont revus plus souvent
+      const retryIn = pair.live ? 1_500 : m0.ageMin <= 10 ? 8_000 : 20_000; // flux en direct : revu souvent, sans coût réseau // sniper : les tokens très jeunes sont revus plus souvent
       if (!m0.pass) { this.funnel.filtered++; w.nextCheck = now + retryIn; continue; }
       // 1) qualité : volume truqué, liquidité ridicule, pump déjà fait, vendeurs dominants
       const q = qualityCheck(pair, m0, s);
@@ -429,7 +440,7 @@ export class Engine {
         const wait = tm.action === 'wait';
         if (!wait) this.funnel.timing++;
         this.pushRadar({ mint, pair, src: w.src, ...m0, reasons: [...m0.reasons, ...q.reasons], fails: wait ? m0.fails : [...m0.fails, tm.reason], stage: wait ? (/repli/.test(tm.reason) ? 'attend un repli' : /technique/.test(tm.reason) ? 'analyse technique…' : 'confirmation') : 'timing ✗' });
-        w.nextCheck = now + (wait ? (ta?.pending ? 1_500 : 2_500) : 12_000); continue;
+        w.nextCheck = now + (wait ? (ta?.pending ? 1_500 : pair.live ? 1_000 : 2_500) : 12_000); continue;
       }
       const feat = featOf(pair, m0);
       const taAdj = tav?.ok ? tav.adjust : 0;
@@ -605,7 +616,7 @@ export class Engine {
     balP.catch(() => {});
     if (plan) {
       const fresh = this.tapePair(mint, solUsdPrice) || await fetchPairs([mint], { ttlMs: 0 }).then(r => r.get(mint)).catch(() => null);
-      if ((fresh?.live?.devSoldPct ?? 0) >= DEV_SELL_BLOCK_PCT) return retry('créateur vendeur', `le créateur a vendu ${fresh.live.devSoldPct}% de ses tokens`, 120_000);
+      if ((fresh?.live?.devSoldPct ?? 0) >= this.devBlockPct()) return retry('créateur vendeur', `le créateur a vendu ${fresh.live.devSoldPct}% de ses tokens`, 120_000);
       const p = fresh ? priceInSol(fresh, solUsdPrice) : 0;
       if (p > 0) {
         const move = (p / buyPrice - 1) * 100;
@@ -690,7 +701,7 @@ export class Engine {
         name: pair.baseToken.name, url: pair.url, pairAddress: pair.pairAddress, dexId: pair.dexId,
         decimals, units, solIn: sol, solOut: 0, entryPrice, peakPrice: entryPrice,
         lastPrice: price, entryLiq: pair.liquidity?.usd || null, liqSrc: pair.live ? 'tape' : 'dex', openedAt: Date.now(), tp1Done: false,
-        buySig: r.sig, sells: [], plan, score: meta.score ?? null, src: meta.src ?? null, feat: meta.feat ?? null,
+        buySig: r.sig, sells: [], plan, sel: isSelective(s), score: meta.score ?? null, src: meta.src ?? null, feat: meta.feat ?? null,
         theme: this.radar.find(x => x.mint === mint)?.theme || null,
       };
       this.state.positions.push(pos);

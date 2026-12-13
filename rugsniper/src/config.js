@@ -66,6 +66,7 @@ export const DEFAULTS = {
   minScore: 62,               // score minimum (le bot l'ajuste selon le marché, ses résultats et le nombre de positions)
   confirmScans: 2,            // le bot attend N observations du prix avant d'acheter (0 = achat immédiat)
   maxH1Pct: 400,              // refuse un token déjà monté de plus de X % sur 1 h
+  selective: true,            // mode très sélectif : seulement les meilleurs memecoins (voir src/selective.js)
   riskLimits: false,          // garde-fous (perte max/jour, trades/jour, pause après pertes, plafonds de positions et d'exposition). false = aucune limite
   maxTradesPerDay: 40,        // garde-fou : nombre max de trades par jour
   maxLossStreak: 5,           // garde-fou : pause après N pertes d'affilée
@@ -189,6 +190,7 @@ export const FIELDS = [
     ['reserveSol', 'Réserve frais (SOL)', 'num'],
     ['dailyLossLimitSol', 'Perte max / jour (SOL)', 'num'],
     ['maxLossTradePct', 'Perte max par trade (% du capital, si stop)', 'num'],
+    ['selective', 'Mode très sélectif (moins de trades, meilleure qualité)', 'bool'],
     ['riskLimits', 'Garde-fous activés (décoché = trades illimités, aucune limite de pertes)', 'bool'],
     ['maxTradesPerDay', 'Garde-fou : trades max par jour', 'num'],
     ['maxLossStreak', 'Garde-fou : pause après N pertes d’affilée', 'num'],
