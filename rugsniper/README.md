@@ -119,6 +119,16 @@ Le bot suit les memecoins pump.fun **trade par trade** (WebSocket PumpPortal), s
 
 Réglages : groupe **pump.fun en temps réel**.
 
+## Deux chasses en même temps : sniping et tendances
+
+Le bot analyse en continu tous les memecoins Solana qu'il trouve, en deux familles :
+- **🍼 Tout juste sortis (sniping)** : chaque création pump.fun est captée à la seconde. Le token entre dans l'analyse dès sa première rafale d'achats. S'ajoutent les nouveaux pools GeckoTerminal et les profils et boosts DexScreener. Ces tokens sont suivis pendant `ageMaxMin` (30 min).
+- **🔥 Tendances** : memecoins déjà établis, d'âge quelconque, qui repartent. Ils viennent des tendances Solana de GeckoTerminal (5 min, 1 h, 6 h, 24 h, en rotation toutes les 30 s, en tâche de fond) et des tokens suivis qui ont dépassé 30 min. Critères (`trendCheck`, `src/risk.js`) : volume des 5 dernières minutes au moins 1,2 fois le rythme de l'heure, acheteurs dominants, au moins 40 achats en 5 min, liquidité d'au moins 40 000 $ et au moins 3 % de la market cap (pour écarter les faux volumes), hausse saine (1 h positive, ni chute ni chandelle verticale), market cap de 100 k$ à 50 M$.
+
+Les deux familles passent ensuite par le même circuit : qualité, analyse technique, timing, anti-rug, gain/risque, classement et mode sélectif. Les sorties sont les mêmes aussi : stop, prises de profit, suiveur, sortie d'urgence en cas de rug ou de vente du créateur. Dans la vue cerveau, un anneau orange marque les tendances.
+
+Réglages → « Chasse : tous les memecoins Solana » : activer ou désactiver chaque chasse, et ajuster les seuils des tendances.
+
 ## Mode très sélectif et « Est-ce que ça marche ? »
 
 **Mode très sélectif** (activé par défaut, Réglages → « Mode très sélectif ») : le bot n'achète que les meilleurs memecoins. Ses seuils s'appliquent par-dessus tes réglages, et c'est toujours le plus exigeant qui compte (`src/selective.js`) :

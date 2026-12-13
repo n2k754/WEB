@@ -49,6 +49,54 @@ export function marketCheck(pair, s, now = Date.now()) {
   return { pass: fails.length === 0, score: Math.round(clamp(score, 0, 100)), reasons, fails, ageMin, mcap, liq, ratio };
 }
 
+/**
+ * Tendances : memecoin Solana déjà établi (plus de ageMaxMin) qui repart. On cherche un volume qui accélère,
+ * des acheteurs qui dominent, une hausse saine (ni chute, ni chandelle verticale) et une liquidité réelle pour revendre.
+ */
+export function trendCheck(pair, s, now = Date.now()) {
+  const reasons = [];
+  const fails = [];
+  const ageMin = pair.pairCreatedAt ? (now - pair.pairCreatedAt) / 60000 : NaN;
+  const mcap = pair.marketCap || pair.fdv || 0;
+  const liq = pair.liquidity?.usd || 0;
+  const vol5 = pair.volume?.m5 || 0;
+  const volH1 = pair.volume?.h1 || 0;
+  const buys = pair.txns?.m5?.buys || 0;
+  const sells = pair.txns?.m5?.sells || 0;
+  const ratio = buys / Math.max(1, sells);
+  const ch5 = pair.priceChange?.m5 ?? 0;
+  const h1 = pair.priceChange?.h1 ?? 0;
+  const accel = (vol5 * 12) / Math.max(1, volH1);                  // rythme des 5 dernières min vs moyenne de l'heure
+  const liqRatio = liq / Math.max(1, mcap);
+  const socials = (pair.info?.socials?.length || 0) + (pair.info?.websites?.length || 0);
+  const n = (k, d) => (Number.isFinite(Number(s[k])) ? Number(s[k]) : d);
+
+  const need = (ok, label) => (ok ? reasons : fails).push(label);
+  const maxH = n('trendAgeMaxH', 0);
+  need(ageMin > n('ageMaxMin', 30) && (!(maxH > 0) || ageMin <= maxH * 60), `âge ${ageMin >= 2880 ? `${fmt(ageMin / 1440)} j` : ageMin >= 120 ? `${fmt(ageMin / 60)} h` : `${fmt(ageMin)} min`}`);
+  need(mcap >= n('trendMcapMin', 1e5) && mcap <= n('trendMcapMax', 5e7), `mcap $${k(mcap)}`);
+  need(liq >= n('trendLiqMin', 4e4), `liq $${k(liq)}`);
+  need(liqRatio >= 0.03, `liq/mcap ${(liqRatio * 100).toFixed(1)}%`);     // liquidité quasi nulle = faux volume
+  need(vol5 >= n('trendVol5mMin', 8000), `vol5m $${k(vol5)}`);
+  need(buys >= n('trendBuys5mMin', 40), `${buys} achats/5m`);
+  need(ratio >= n('buySellRatioMin', 1.15), `ratio A/V ${ratio.toFixed(2)}`);
+  need(accel >= n('trendAccelMin', 1.2), `volume ×${accel.toFixed(1)} vs l'heure`);
+  need(ch5 >= -3 && ch5 <= 30, `5m ${ch5}%`);
+  need(h1 >= 0 && h1 <= n('maxH1Pct', 400), `1h ${h1}%`);
+
+  let score = 0;
+  score += clamp((ratio - 1) * 35, 0, 25);                          // pression acheteuse
+  score += clamp((accel - 1) * 20, 0, 20);                          // le volume accélère
+  score += clamp(Math.log10(Math.max(1, vol5)) * 6 - 18, 0, 15);   // volume 5 min
+  score += clamp(buys / 6, 0, 15);                                  // nombre d'acheteurs
+  score += ch5 > 0 ? clamp(ch5 / 2, 0, 10) : 0;                     // momentum court
+  score += clamp(h1 / 5, 0, 10);                                    // tendance de l'heure
+  score += clamp(liqRatio * 60, 0, 10);                             // profondeur pour revendre
+  score += socials ? clamp(socials * 2, 0, 5) : 0;
+
+  return { pass: fails.length === 0, score: Math.round(clamp(score, 0, 100)), reasons, fails, ageMin, mcap, liq, ratio, kind: 'trend' };
+}
+
 /** Contrôles on-chain : autorités révoquées + concentration des holders. */
 export async function onchainCheck(rpc, pair, s) {
   const mint = pair.baseToken.address;

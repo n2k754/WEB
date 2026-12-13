@@ -94,12 +94,12 @@ function buildNodes() {
   if (isCrypto(m)) {
     const held = new Set(S.positions.map(p => p.mint));
     const rad = new Map(S.radar.map(r => [r.mint, r]));
-    for (const p of S.positions) out.push({ id: p.mint, label: p.sym, cat: 'pos', score: 100, act: 0.9, pnl: p.pnlPct, p, r: rad.get(p.mint) });
+    for (const p of S.positions) out.push({ id: p.mint, label: p.sym, cat: 'pos', score: 100, act: 0.9, pnl: p.pnlPct, p, r: rad.get(p.mint), kind: p.hunt || 'new' });
     for (const r of S.radar) {
       if (held.has(r.mint)) continue;
       let [cat, txt] = STAGES[r.stage] || [/✗|⛔/.test(r.stage) ? 'no' : 'wait', r.stage];
       if (cat !== 'risk' && (r.fails || []).some(f => /créateur a vendu|honeypot|arnaque|rug/i.test(f))) cat = 'risk';
-      out.push({ id: r.mint, label: r.sym, cat, score: r.score || 0, act: Math.min(1, Math.log10((r.vol5 || 0) + 1) / 5), txt, r });
+      out.push({ id: r.mint, label: r.sym, cat, score: r.score || 0, act: Math.min(1, Math.log10((r.vol5 || 0) + 1) / 5), txt, r, kind: r.kind || 'new' });
     }
   } else if (m === 'stocks') {
     const st = S.stocks || {};
@@ -360,6 +360,7 @@ function frame(now) {
       c.globalAlpha = n.a * (n.cat === 'no' ? 0.55 : 1);
     }
     c.fillStyle = col; c.beginPath(); c.arc(n.x, n.y, r, 0, Math.PI * 2); c.fill();
+    if (n.kind === 'trend') { c.strokeStyle = '#ff9f43'; c.lineWidth = 1.6; c.beginPath(); c.arc(n.x, n.y, r + 2.6, 0, Math.PI * 2); c.stroke(); }   // anneau orange : tendance
     c.fillStyle = 'rgba(255,255,255,.75)'; c.beginPath(); c.arc(n.x - r * 0.3, n.y - r * 0.3, r * 0.35, 0, Math.PI * 2); c.fill();
     if (fire > 0.05) { c.strokeStyle = col; c.lineWidth = 1.5; c.globalAlpha = fire * n.a; c.beginPath(); c.arc(n.x, n.y, r + (1 - fire) * 14, 0, Math.PI * 2); c.stroke(); }
     if (n.id === sel || n.id === hover) {
@@ -445,6 +446,7 @@ function renderDetail() {
     const r = n.r || {}, p = n.p;
     box.html = `<h3>Neurone sélectionné</h3>
       <h2>${esc(n.label)}</h2><div class="muted">${esc(r.name || p?.name || '')} · ${esc(r.chain || p?.chain || 'solana')}${r.theme || p?.theme ? ` · ${esc(r.theme || p.theme)}` : ''}</div>
+      <div style="margin-top:6px;font-size:13px">${n.kind === 'trend' ? '🔥 <b>Tendance</b> : memecoin déjà établi qui repart (volume qui accélère)' : '🍼 <b>Tout juste sorti</b> : sniping dès les premières minutes'}${r.age != null ? ` · ${r.age >= 2880 ? `${Math.round(r.age / 1440)} j` : r.age >= 120 ? `${Math.round(r.age / 60)} h` : `${Math.round(r.age)} min`}` : ''}</div>
       ${verdict(n)}
       ${p ? '' : scoreBar(n)}
       <div class="facts">${p ? `
@@ -519,7 +521,8 @@ function render() {
   if (isCrypto(m)) {
     live = S.mode === 'live';
     mode = live ? 'ARGENT RÉEL' : 'SIMULATION · argent fictif';
-    head = on ? `Le cerveau analyse ${all.length} ${mk.what} en direct.` : 'Le cerveau est en pause : il n’achète rien.';
+    const nT = all.filter(n => n.kind === 'trend').length;
+    head = on ? `Le cerveau analyse ${all.length} ${mk.what} en direct : ${all.length - nT} tout juste sortis, ${nT} en tendance.` : 'Le cerveau est en pause : il n’achète rien.';
     sub = on ? `<b>${k('go')}</b> prometteurs · <b>${k('wait')}</b> en observation · <b>${S.positions.length}</b> position${S.positions.length > 1 ? 's' : ''} ouverte${S.positions.length > 1 ? 's' : ''}. ${S.settings.selective !== false ? 'Mode très sélectif : il n’achète que les meilleurs, dès les premières secondes sur pump.fun.' : 'Il achète et revend seul selon tes règles.'}`
       : `Appuie sur Démarrer pour qu’il cherche des ${mk.what} à acheter.${S.positions.length ? ' Les positions ouvertes restent surveillées et seront vendues selon les règles.' : ''}`;
     const solPx = S.sol?.at(-1)?.[1];
@@ -554,7 +557,8 @@ function render() {
   const md = $('#mode'); md.textContent = mode; md.classList.toggle('live', live);
   $('#headline').html = head; $('#sub').html = sub;
   $('#kpis').html = kpis.map(([l, v, s]) => `<div class="kpi"><small>${l}</small><b>${v}</b>${s ? `<small>${s}</small>` : ''}</div>`).join('');
-  $('#legend').html = Object.entries(LEGEND[legendKey()]).map(([c, l]) => `<span><i style="background:${CAT[c].c};box-shadow:0 0 8px ${CAT[c].c}"></i>${esc(l)} (${k(c)})</span>`).join('');
+  $('#legend').html = Object.entries(LEGEND[legendKey()]).map(([c, l]) => `<span><i style="background:${CAT[c].c};box-shadow:0 0 8px ${CAT[c].c}"></i>${esc(l)} (${k(c)})</span>`).join('')
+    + (isCrypto(m) ? `<span><i style="background:transparent;border:2px solid #ff9f43;width:12px;height:12px"></i>Tendance (${all.filter(n => n.kind === 'trend').length})</span>` : '');
   $('#count').html = `${all.length} neurone${all.length > 1 ? 's' : ''}<br>${S.feeds?.pump?.status && isCrypto(m) ? `pump.fun : ${esc(S.feeds.pump.status)}` : ''}`;
   renderPositions(m);
   renderPerf(m);

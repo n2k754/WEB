@@ -1,12 +1,12 @@
 // Moteur du bot : découverte → analyse → achat → suivi → vente (TP / SL / trailing / anti-rug).
-import { discoverTokens, fetchPairs, fetchCandles, priceInSol, solUsd, configureChains, rememberChain, chainOf, enabledChains } from './dex.js';
+import { discoverTokens, discoverTrends, fetchPairs, fetchCandles, priceInSol, solUsd, configureChains, rememberChain, chainOf, enabledChains } from './dex.js';
 import { brainContext, decide, featOf } from './brain.js';
 import { riskGate } from './riskgate.js';
 import { selectiveView, isSelective, SELECTIVE_DEV_SELL_PCT } from './selective.js';
 import { qualityCheck } from './quality.js';
 import { recordSample, timingDecision } from './timing.js';
 import { evmSafetyCheck } from './evm.js';
-import { marketCheck, safetyCheck, exitDecision } from './risk.js';
+import { marketCheck, trendCheck, safetyCheck, exitDecision } from './risk.js';
 import { planTrade } from './plan.js';
 import { parseOhlcv, technicalRating, taSummary } from './ta.js';
 import { sizeTrade } from './size.js';
@@ -364,13 +364,30 @@ export class Engine {
       this.discovered = tokens.size;
       r.errors.forEach(e => this.log(`Source indisponible — ${e}`, 'warn', 'dex'));
     }
+    // Tendances : memecoins Solana déjà établis qui repartent (une requête toutes les 30 s, en rotation)
+    // (en tâche de fond : le cycle d'analyse n'attend jamais GeckoTerminal ; résultats fusionnés au cycle suivant)
+    if (s.huntTrend !== false && s.useGecko !== false && !this.trendJob && Date.now() - (this.lastTrend || 0) >= 30_000) {
+      this.lastTrend = Date.now();
+      this.trendJob = discoverTrends().then(r => { this.trendFound = r; }).catch(() => {}).finally(() => { this.trendJob = null; });
+    }
+    if (this.trendFound) {
+      const r = this.trendFound; this.trendFound = null;
+      for (const [mint, info] of r.tokens) tokens.set(mint, { ...(tokens.get(mint) || info), trend: true });
+      r.errors.forEach(e => this.log(`Tendances indisponibles — ${e}`, 'warn', 'dex'));
+      this.stats.trends = r.tokens.size;
+    }
     for (const [mint, src] of this.hooks.extraTokens?.() || []) if (!tokens.has(mint)) tokens.set(mint, { src, chain: 'solana' });
     const now = Date.now();
     for (const [mint, info] of tokens) {
-      if (!this.watch.has(mint) && !this.blacklist.has(mint)) this.watch.set(mint, { src: info.src, chain: info.chain, firstSeen: now, nextCheck: 0 });
+      const w = this.watch.get(mint);
+      if (!w && !this.blacklist.has(mint)) this.watch.set(mint, { src: info.src, chain: info.chain, firstSeen: now, nextCheck: 0, trend: !!info.trend, seenAt: now });
+      else if (w && info.trend) { w.trend = true; w.seenAt = now; }
     }
-    // Purge : vieux tokens et liste trop longue
-    for (const [mint, w] of this.watch) if (now - w.firstSeen > (s.ageMaxMin + 5) * 60000) this.watch.delete(mint);
+    // Purge : tokens neufs après ageMaxMin, tendances quand elles ne sont plus dans les classements, et liste trop longue
+    const keepTrend = (Number(s.trendKeepMin) || 30) * 60000;
+    for (const [mint, w] of this.watch) {
+      if (w.trend ? now - (w.seenAt || w.firstSeen) > keepTrend : now - w.firstSeen > (s.ageMaxMin + 5) * 60000) this.watch.delete(mint);
+    }
     while (this.watch.size > (Number(s.watchMax) || 300)) this.watch.delete(this.watch.keys().next().value);
 
     const due = [...this.watch].filter(([, w]) => w.nextCheck <= now).map(([m]) => m).slice(0, Number(s.scanBatch) || 150);
@@ -398,7 +415,11 @@ export class Engine {
       const pair = tp && (!dex || dex.dexId === 'pumpfun') ? { ...tp, info: dex?.info || w.dexInfo || {}, pairCreatedAt: w.dexCreated || tp.pairCreatedAt } : dex;
       if (!pair) { w.nextCheck = now + 30_000; continue; }
       recordSample(w, pair, now);
-      const m0 = marketCheck(pair, s, now);
+      // Deux chasses : sniping des tokens tout juste sortis, et tendances (tokens établis qui repartent)
+      const ageNow = pair.pairCreatedAt ? (now - pair.pairCreatedAt) / 60000 : 0;
+      const trendMode = ageNow > s.ageMaxMin && s.huntTrend !== false;
+      if (!trendMode && s.huntNew === false && ageNow <= s.ageMaxMin) { w.nextCheck = now + 60_000; continue; }
+      const m0 = trendMode ? trendCheck(pair, s, now) : { ...marketCheck(pair, s, now), kind: 'new' };
       if ((pair.live?.devSoldPct ?? 0) >= this.devBlockPct()) { m0.pass = false; m0.fails.push(`le créateur a vendu ${pair.live.devSoldPct}% de ses tokens`); }
       else if (pair.live) m0.reasons.push(`pump.fun en direct (${pair.live.buyers5} acheteurs/5 min, courbe ${pair.live.curvePct}%)`);
       const boost = this.hooks.scoreBoost?.(pair, m0); // narratives/actualité (PC)
@@ -410,7 +431,7 @@ export class Engine {
       this.pushRadar({ mint, pair, src: w.src, ...m0, stage: live ? 'simulation seulement' : m0.pass ? 'candidat' : 'filtré' });
       if (m0.pass) passed++;
       if (live) { w.nextCheck = now + 60_000; continue; }
-      const retryIn = pair.live ? 1_500 : m0.ageMin <= 10 ? 8_000 : 20_000; // flux en direct : revu souvent, sans coût réseau // sniper : les tokens très jeunes sont revus plus souvent
+      const retryIn = pair.live ? 1_500 : trendMode ? 5_000 : m0.ageMin <= 10 ? 8_000 : 20_000; // flux en direct : revu souvent, sans coût réseau // sniper : les tokens très jeunes sont revus plus souvent
       if (!m0.pass) { this.funnel.filtered++; w.nextCheck = now + retryIn; continue; }
       // 1) qualité : volume truqué, liquidité ridicule, pump déjà fait, vendeurs dominants
       const q = qualityCheck(pair, m0, s);
@@ -702,7 +723,7 @@ export class Engine {
         decimals, units, solIn: sol, solOut: 0, entryPrice, peakPrice: entryPrice,
         lastPrice: price, entryLiq: pair.liquidity?.usd || null, liqSrc: pair.live ? 'tape' : 'dex', openedAt: Date.now(), tp1Done: false,
         buySig: r.sig, sells: [], plan, sel: isSelective(s), score: meta.score ?? null, src: meta.src ?? null, feat: meta.feat ?? null,
-        theme: this.radar.find(x => x.mint === mint)?.theme || null,
+        theme: this.radar.find(x => x.mint === mint)?.theme || null, hunt: this.radar.find(x => x.mint === mint)?.kind || 'new',
       };
       this.state.positions.push(pos);
       this.pump?.hold(mint); // chaque trade sur ce token réévalue la position

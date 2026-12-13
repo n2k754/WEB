@@ -88,6 +88,18 @@ export const DEFAULTS = {
   pumpTrackMin: 20,           // minutes de suivi trade par trade de chaque nouveau token
   pumpTrackMax: 300,          // tokens suivis trade par trade en même temps
 
+  // --- Chasse : tous les memecoins Solana ---
+  huntNew: true,              // sniping : tokens tout juste sortis (âge ≤ ageMaxMin)
+  huntTrend: true,            // tendances : memecoins déjà établis qui repartent (volume qui accélère, acheteurs dominants)
+  trendAgeMaxH: 0,            // âge max d'un token « tendance » en heures (0 = aucun : tout memecoin qui repart)
+  trendMcapMin: 100_000,
+  trendMcapMax: 50_000_000,
+  trendLiqMin: 40_000,        // liquidité minimale ($) : on doit pouvoir revendre sans casser le prix
+  trendVol5mMin: 8_000,       // volume 5 min minimal ($)
+  trendBuys5mMin: 40,         // achats minimum sur 5 min
+  trendAccelMin: 1.2,         // volume des 5 dernières min ≥ X × le rythme moyen de l'heure
+  trendKeepMin: 30,           // un token « tendance » reste suivi X min après sa dernière apparition dans les tendances
+
   // --- Mission & Bitcoin multi-marchés ---
   btcMarkets: true,           // veille Bitcoin sur 50+ marchés (plateformes + DEX) et écarts de prix
   missionGoal: 10,            // objectif affiché (×10) : progression réelle, jamais promise
@@ -210,6 +222,17 @@ export const FIELDS = [
     ['watchMax', 'Tokens suivis en même temps', 'num'],
     ['scanBatch', 'Tokens ré-analysés par cycle', 'num'],
     ['pumpLive', 'Flux pump.fun en direct', 'bool'],
+  ]],
+  ['Chasse : tous les memecoins Solana', [
+    ['huntNew', 'Sniping : tokens tout juste sortis', 'bool'],
+    ['huntTrend', 'Tendances : memecoins établis qui repartent', 'bool'],
+    ['trendAgeMaxH', 'Tendances : âge max (heures, 0 = aucun)', 'num'],
+    ['trendMcapMin', 'Tendances : market cap min ($)', 'num'],
+    ['trendMcapMax', 'Tendances : market cap max ($)', 'num'],
+    ['trendLiqMin', 'Tendances : liquidité min ($)', 'num'],
+    ['trendVol5mMin', 'Tendances : volume 5 min min ($)', 'num'],
+    ['trendBuys5mMin', 'Tendances : achats 5 min min', 'num'],
+    ['trendAccelMin', 'Tendances : accélération du volume min (×)', 'num'],
   ]],
   ['pump.fun en temps réel', [
     ['pumpTape', 'Prix pump.fun trade par trade (entrée et sortie instantanées)', 'bool'],

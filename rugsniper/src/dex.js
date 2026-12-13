@@ -194,6 +194,28 @@ export async function discoverTokens({ useGecko = true } = {}) {
   return { tokens: out, errors: [...new Set(errors)] };
 }
 
+/**
+ * Tendances Solana : memecoins déjà établis qui bougent (GeckoTerminal, tendances 5 min / 1 h / 6 h, pages 1 et 2).
+ * Une seule requête par appel, en rotation, pour rester dans la limite de GeckoTerminal.
+ */
+const TREND_FEEDS = [['5m', 1], ['1h', 1], ['5m', 2], ['6h', 1], ['1h', 2], ['24h', 1]];
+let trendRot = 0;
+export async function discoverTrends() {
+  const out = new Map();
+  if (!enabled.has('solana') || hostPause('gecko')) return { tokens: out, errors: [] };
+  const [duration, page] = TREND_FEEDS[trendRot++ % TREND_FEEDS.length];
+  try {
+    const r = await getJSON(`${GT}/networks/solana/trending_pools?page=${page}&duration=${duration}`, { ttlMs: 60000 });
+    for (const pool of r?.data || []) {
+      const g = geckoToken(pool);
+      if (g?.chain === 'solana' && !out.has(g.mint)) { out.set(g.mint, { src: `tendance ${duration}`, chain: 'solana', trend: true }); rememberChain(g.mint, 'solana'); }
+    }
+    return { tokens: out, errors: [] };
+  } catch (e) {
+    return { tokens: out, errors: /en pause/.test(e.message) ? [] : [e.message] };
+  }
+}
+
 /** Paires DexScreener (30 tokens par appel, une requête par chaîne, en parallèle). Retourne Map adresse -> meilleure paire. */
 export async function fetchPairs(mints, { ttlMs = 2000 } = {}) {
   const result = new Map();
