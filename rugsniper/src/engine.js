@@ -9,6 +9,8 @@ import { marketCheck, safetyCheck, exitDecision } from './risk.js';
 import { planTrade } from './plan.js';
 import { parseOhlcv, technicalRating, taSummary } from './ta.js';
 import { sizeTrade } from './size.js';
+import { capitalSlots } from './costs.js';
+import { rankCandidate, RankBook, pickBar } from './pick.js';
 import { Rpc, LiveTrader, PaperTrader } from './trader.js';
 import { rugcheckSummary } from './services.js';
 import { tokenInfo, configureJupiter } from './jupiter.js';
@@ -58,9 +60,10 @@ export class Engine {
     this.blacklist = new Set(this.state.blacklist);
     this.running = false;
     this.busy = new Set();
-    this.funnel = { analysed: 0, filtered: 0, quality: 0, ta: 0, timing: 0, brain: 0, bought: 0 }; // entonnoir de décision (cumulé)
+    this.funnel = { analysed: 0, filtered: 0, quality: 0, ta: 0, timing: 0, brain: 0, rank: 0, bought: 0 }; // entonnoir de décision (cumulé)
     this.safetyCache = new Map(); // mint -> { t, p } vérifications anti-rug déjà lancées
     this.taCache = new Map();     // mint -> { t, v, err } analyse technique (bougies 1 min)
+    this.rankBook = new RankBook();  // rangs des candidats récents : le bot achète les meilleurs, pas les premiers venus
     this.decisions = [];          // dernières décisions d'achat, avec la liste des contrôles (✓ / ✗)
     this.analyzing = new Set();  // tokens en cours d'analyse (plusieurs en parallèle)
     this.analyzingKeys = new Map(); // mint -> { chain, key } pour la diversification pendant l'analyse
@@ -178,6 +181,9 @@ export class Engine {
     return brainContext({ trades: this.state.trades.filter(x => x.mode === this.s.mode), radar: this.radar, minScore: this.s.minScore });
   }
 
+  /** Positions que le capital permet (chacune avec une mise rentable malgré les frais). */
+  maxSlots() { return capitalSlots(this.equityNow() ?? this.balance ?? 0, this.s); }
+
   /** Répartition courante des positions (ouvertes + en cours d'entrée) par blockchain, pour la diversification. */
   liveBrain() {
     const chainCounts = {};
@@ -190,7 +196,7 @@ export class Engine {
     for (const { chain, key } of this.analyzingKeys.values()) { chainCounts[chain] = (chainCounts[chain] || 0) + 1; openSyms.add(key); }
     const s = this.s;
     const multi = s.mode !== 'live' && enabledChains().length > 1; // réel = Solana seulement : pas de plafond par chaîne
-    const maxPerChain = multi ? Math.max(2, Math.ceil(s.maxPositions * (Number(s.maxPerChainPct) || 60) / 100)) : 0;
+    const maxPerChain = multi ? Math.max(2, Math.ceil(this.maxSlots() * (Number(s.maxPerChainPct) || 60) / 100)) : 0;
     const openCount = this.positions.length + this.opening.size + this.analyzing.size;
     return { chainCounts, openSyms, maxPerChain, openCount };
   }
@@ -297,7 +303,14 @@ export class Engine {
     }
 
     if (discoveredNow || candidates.length) this.log(`Scan : ${this.discovered ?? tokens.size} tokens découverts sur ${this.lastScan.chains} chaîne${this.lastScan.chains > 1 ? 's' : ''}, ${due.length} analysés, ${passed} passent les filtres, ${candidates.length} candidat${candidates.length > 1 ? 's' : ''}`, 'info', 'dex');
-    candidates.sort((a, b) => ((b.brain?.score ?? b.m.score) + (b.m.ageMin <= 5 ? 5 : 0)) - ((a.brain?.score ?? a.m.score) + (a.m.ageMin <= 5 ? 5 : 0))); // les meilleurs d'abord, à égalité le plus frais
+    // Classement : gain/risque calculé ici (pur, instantané), rang de chaque candidat, comparaison aux candidats récents.
+    const slots = this.maxSlots();
+    for (const c of candidates) {
+      c.plan = s.autoPrice !== false ? planTrade(c.pair, c.m, s) : null;
+      c.rank = rankCandidate(c, c.plan, s);
+      if (!c.plan || c.plan.ok) this.rankBook.add(c.mint, c.rank, now);
+    }
+    candidates.sort((a, b) => b.rank - a.rank || a.m.ageMin - b.m.ageMin); // le meilleur d'abord, à égalité le plus frais
     let started = 0;
     const gate = this.checkGate();
     if (!gate.pass) for (const c of candidates) this.pushRadar({ mint: c.mint, pair: c.pair, src: c.src, ...c.m, fails: [...c.m.fails, ...gate.blocks], stage: 'garde-fou ⛔' });
@@ -307,11 +320,27 @@ export class Engine {
     for (const c of candidates) {
       if (!this.running) break;
       if (-this.state.dayPnl >= s.dailyLossLimitSol) { this.onAlert('dayloss', 'Perte max du jour atteinte', 'Le bot est arrêté'); this.stop('perte max du jour atteinte'); break; }
-      const room = s.maxPositions - this.positions.length - this.opening.size;
+      const room = slots - this.positions.length - this.opening.size;
       if (room <= 0 || this.analyzing.size >= room + 3) break; // quelques analyses d'avance : certaines seront rejetées
       if (this.positions.some(p => p.mint === c.mint) || this.analyzing.has(c.mint) || this.opening.has(c.mint)) continue;
       if (!gate.pass) break; // PASS/BLOCK : aucune nouvelle entrée tant qu'une limite est dépassée
       if (started >= maxEntries) break; // il choisit les meilleurs du cycle ; les autres seront réévalués au prochain
+      if (c.plan && !c.plan.ok) {
+        this.pushRadar({ mint: c.mint, pair: c.pair, src: c.src, ...c.m, fails: [...c.m.fails, `${c.plan.why} < ${s.minRewardRisk}`], stage: 'gain/risque insuffisant' });
+        if (this.watch.get(c.mint)) this.watch.get(c.mint).nextCheck = Date.now() + 20_000;
+        continue;
+      }
+      // Barre recalculée à chaque achat lancé : chaque place restante exige un token encore meilleur.
+      const free = slots - this.positions.length - this.opening.size - started;
+      const pick = s.bestPick !== false ? pickBar(this.rankBook, { free, slots, top: Number(s.bestPickTop) || 50 }) : { bar: null };
+      if (pick.bar != null && c.rank < pick.bar) {
+        // Pas assez bon comparé aux candidats récents : il garde sa place (et son capital) pour mieux.
+        this.funnel.rank++;
+        this.pushRadar({ mint: c.mint, pair: c.pair, src: c.src, ...c.m, fails: [...c.m.fails, `rang ${c.rank} < ${pick.bar} (top ${pick.topPct}% exigé)`], stage: 'pas le meilleur' });
+        if (this.watch.get(c.mint)) this.watch.get(c.mint).nextCheck = Date.now() + 6_000;
+        continue;
+      }
+      c.m.checks?.push({ k: 'Classement', ok: true, txt: `rang ${c.rank}${pick.bar != null ? ` ≥ barre ${pick.bar} (top ${pick.topPct}% des ${pick.n} derniers candidats)` : ' (pas encore assez de candidats pour comparer)'} · ${slots} place${slots > 1 ? 's' : ''} pour ce capital` });
       if (brain) { // plusieurs entrées partent en parallèle : on revérifie la diversification avec l'état du moment
         const d = decide(c, brain, this.liveBrain());
         if (d.skip) { this.pushRadar({ mint: c.mint, pair: c.pair, src: c.src, ...c.m, fails: [...c.m.fails, d.skip], stage: 'cerveau ✗' }); continue; }
@@ -390,11 +419,11 @@ export class Engine {
     this.safetyFor(mint, pair).catch(() => {});
   }
 
-  async tryEnter({ mint, pair, m, brain, src, feat }, solUsdPrice) {
+  async tryEnter({ mint, pair, m, brain, src, feat, plan: planIn }, solUsdPrice) {
     const s = this.s;
     const sym = pair.baseToken.symbol;
     // Le bot décide du prix : gain possible vs risque (calcul local, avant les appels réseau anti-rug).
-    const plan = s.autoPrice !== false ? planTrade(pair, m, s) : null;
+    const plan = planIn !== undefined ? planIn : s.autoPrice !== false ? planTrade(pair, m, s) : null;
     const c = { mint, pair, m };
     const steps = [];
     const retry = (stage, msg, wait) => {
@@ -444,7 +473,7 @@ export class Engine {
     const bal = await balP;
     this.balance = bal;
     // Vérification + réservation dans le même instant : plusieurs achats en parallèle ne dépassent ni les places ni le solde.
-    if (this.positions.length + this.opening.size >= s.maxPositions) { this.decide(c, 'attente', 'plus de place (positions max atteintes)', steps); return; }
+    if (this.positions.length + this.opening.size >= this.maxSlots()) { this.decide(c, 'attente', 'plus de place (positions max atteintes)', steps); return; }
     // Le bot décide de la mise : conviction, gain/risque, liquidité, capital disponible.
     const avail = bal - s.reserveSol - this.reservedSol;
     const sizing = s.sizeAuto !== false
@@ -452,9 +481,10 @@ export class Engine {
       : { sol: avail >= s.tradeSol ? s.tradeSol : 0, why: [] };
     const size = sizing.sol;
     if (!(size > 0)) {
-      this.log(`Fonds insuffisants (${bal.toFixed(3)} SOL, ${this.reservedSol.toFixed(3)} engagés) — alimente le wallet depuis Phantom`, 'warn', 'phantom');
+      const why = sizing.reason || `fonds insuffisants (${bal.toFixed(3)} SOL, ${this.reservedSol.toFixed(3)} engagés)`;
+      this.log(`${sym} : ${why} — alimente le wallet depuis Phantom ou baisse les frais de priorité`, 'warn', 'phantom');
       if (this.watch.get(mint)) this.watch.get(mint).nextCheck = Date.now() + 30_000;
-      this.decide(c, 'attente', 'fonds insuffisants', steps);
+      this.decide(c, 'attente', why, steps);
       return;
     }
     steps.push({ k: 'Mise', ok: true, txt: `${size} SOL${sizing.why.length ? ` · ${sizing.why.join(' · ')}` : ''}` });
@@ -501,7 +531,7 @@ export class Engine {
     this.busy.add(mint);
     if (this.signer?.kind === 'phantom' && s.mode === 'live') this.log(`Valide l’achat de ${sym} dans Phantom…`, 'warn', 'phantom');
     try {
-      const r = await this.trader.buy(mint, sol, price);
+      const r = await this.trader.buy(mint, sol, price, { chain: pair.chainId || 'solana' });
       if (s.mode === 'live' && decimals == null) decimals = await this.decimalsOf(mint);
       const units = s.mode === 'live' ? Number(r.tokenRaw) / 10 ** decimals : r.tokenRaw;
       const entryPrice = sol / units; // inclut slippage et frais réels

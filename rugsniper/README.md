@@ -95,6 +95,24 @@ Sur Mac : double-clique `RugSniper-PC.command` (clic droit → Ouvrir la premiè
 
 Le serveur n’écoute que sur ton PC (127.0.0.1). Aucune autre machine ni aucun site web ne peut le piloter. Le wallet est chiffré dans `rugsniper/data/`. Garde ce dossier pour toi et sauvegarde ta clé privée.
 
+## Le meilleur token, avec une mise adaptée à ton capital
+
+- **Beaucoup de tokens en même temps** :
+  - téléphone : 500 tokens suivis, 210 ré-analysés toutes les 2 s ;
+  - PC : 1 200 tokens suivis, 240 ré-analysés toutes les 2 s ;
+  - flux **pump.fun en direct** sur les deux : chaque nouveau token est capté à la seconde.
+- **Classement** : chaque candidat qui passe tous les filtres reçoit un rang : score final, plus qualité du pari (gain possible / risque), plus fraîcheur. Le bot le compare aux candidats des 20 dernières minutes et n’achète que ceux du **haut du classement** :
+  - top 50 % quand toutes les places sont libres ;
+  - top 20 % environ pour la dernière place.
+
+  Il garde ainsi son capital pour les meilleures occasions au lieu d’acheter les premiers venus. Les autres apparaissent en « pas le meilleur ».
+- **Mise selon le capital** : un trade coûte environ 0,004 SOL (deux transactions + 0,002 SOL de dépôt pour le compte du token). Le bot ne mise jamais un montant sur lequel ces frais dépasseraient `maxFeePct` (8 %) :
+  - mise trop petite → remontée au minimum rentable (environ 0,05 SOL par défaut), dans la limite des plafonds de prudence (liquidité, 25 % du capital, budget de risque) ;
+  - pas possible → pas d’achat, et le journal explique pourquoi.
+- **Nombre de positions selon le capital** : par exemple 25 $ (≈ 0,43 SOL) → environ 5 places ; 1 SOL → 8. L’app affiche « N places pour ce capital (mise min. rentable …) ».
+- **Baisser les frais** : diminue « Priority fee max » dans Réglages. La mise minimale rentable baisse aussi, ce qui aide pour un petit capital.
+- La **simulation** paie maintenant les mêmes frais qu’en réel, dépôt du compte de token compris. Ses résultats sont donc honnêtes pour un petit capital.
+
 ## Analyse technique « façon TradingView » et décisions logiques
 
 Avant chaque achat, le bot lit les **bougies 1 minute** du token (GeckoTerminal) et calcule les indicateurs de TradingView :

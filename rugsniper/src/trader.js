@@ -3,6 +3,7 @@
 import { VersionedTransaction, SystemProgram, Transaction, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
 import { SOL_MINT } from './config.js';
 import * as J from './jupiter.js';
+import { txFeeSol, ACCOUNT_RENT_SOL } from './costs.js';
 
 // RPC publics essayés après celui des réglages (le RPC officiel refuse souvent les navigateurs mobiles).
 export const FALLBACK_RPCS = ['https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com'];
@@ -219,10 +220,12 @@ export class PaperTrader {
     this.state = state; // { sol, holdings: {mint: units} }
   }
   async balance() { return this.state.sol; }
-  fee() { return 0.000005 + this.s.priorityMaxLamports / 2 / LAMPORTS_PER_SOL; }
-  async buy(mint, sol, price) {
-    if (this.state.sol < sol + this.fee()) throw new Error('Solde simulé insuffisant');
-    this.state.sol -= sol + this.fee();
+  fee() { return txFeeSol(this.s); }
+  async buy(mint, sol, price, { chain = 'solana' } = {}) {
+    // Comme en réel : frais de transaction + dépôt du compte du token (Solana) à la première prise de position.
+    const rent = chain === 'solana' && !this.state.holdings[mint] ? ACCOUNT_RENT_SOL : 0;
+    if (this.state.sol < sol + this.fee() + rent) throw new Error('Solde simulé insuffisant');
+    this.state.sol -= sol + this.fee() + rent;
     const units = (sol / price) * 0.97; // ~3 % de slippage + frais de pool
     this.state.holdings[mint] = (this.state.holdings[mint] || 0) + units;
     return { sig: 'paper-' + Date.now().toString(36), tokenRaw: units };

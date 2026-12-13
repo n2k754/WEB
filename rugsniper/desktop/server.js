@@ -19,27 +19,26 @@ const { keypairSigner, LiveTrader } = await import('../src/trader.js');
 const { fetchPairs, solUsd, configureRate } = await import('../src/dex.js');
 configureRate({ geckoGapMs: 2500 }); // IP du PC (pas de 4G partagée) : bougies pour l'analyse technique plus fréquentes
 const { narrativeBoost, THEMES } = await import('../src/narrative.js');
+const { minStakeSol, roundTripCostSol } = await import('../src/costs.js');
 const W = await import('../src/wallet.js');
 const { Feeds } = await import('./feeds.js');
 
 // ------------------------------------------------------------------ réglages PC
 const DESKTOP_DEFAULTS = {
-  watchMax: 1200,          // tokens suivis en même temps
-  scanBatch: 180,          // tokens ré-analysés par cycle (6 requêtes DexScreener, dans la limite de 300/min)
+  watchMax: 1200,          // tokens suivis en même temps (le téléphone : 500)
+  scanBatch: 240,          // tokens ré-analysés par cycle (8 requêtes DexScreener, dans la limite de 300/min)
   radarMax: 220,           // tokens affichés sur la carte de liquidité
   useNarratives: true,
   narrativeMaxBonus: 15,
-  pumpLive: true,
 };
-const DESKTOP_FIELDS = [['PC : analyse massive & narratives', [
-  ['pumpLive', 'Flux pump.fun en direct (tous les nouveaux tokens)', 'bool'],
-  ['watchMax', 'Tokens suivis en même temps', 'num'],
-  ['scanBatch', 'Tokens ré-analysés par scan', 'num'],
+const DESKTOP_FIELDS = [['PC : carte & narratives', [
   ['radarMax', 'Tokens affichés sur la carte', 'num'],
   ['useNarratives', 'Bonus narratives & actualité', 'bool'],
   ['narrativeMaxBonus', 'Bonus narrative max (points)', 'num'],
 ]]];
 let settings = { ...loadSettings() };
+// Première ouverture sur PC : valeurs PC (plus de tokens en même temps que sur le téléphone). Ensuite, tes réglages priment.
+if (!settings.desktopInit) { Object.assign(settings, DESKTOP_DEFAULTS); settings.desktopInit = 1; }
 for (const [k, v] of Object.entries(DESKTOP_DEFAULTS)) if (settings[k] === undefined) settings[k] = v;
 settings.signer = 'bot';
 saveSettings(settings);
@@ -164,6 +163,7 @@ function snapshot() {
     news: feeds.news.slice(0, 50),
     feeds: feeds.status,
     stats: { ...engine.stats, watching: engine.watch.size },
+    capital: { slots: engine.maxSlots(), minStake: minStakeSol(settings), roundTrip: roundTripCostSol(settings), maxFeePct: settings.maxFeePct },
     tracker: tracker(),
     wallet: { exists: !!w, pubkey: w?.pubkey || null, unlocked: !!keypair, remembered: existsSync(KEEP) },
     settings,

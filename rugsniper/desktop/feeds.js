@@ -1,6 +1,7 @@
 // Flux de la version PC : nouveaux tokens pump.fun en temps réel (WebSocket PumpPortal),
 // actualité (RSS), Reddit, tendances CoinGecko. Tout est optionnel : une source en panne n'arrête rien.
 import { parseFeed, computeNarratives, themesOf } from '../src/narrative.js';
+import { PumpFeed } from '../src/pumpfeed.js';
 
 const NEWS_FEEDS = [
   ['Cointelegraph', 'https://cointelegraph.com/rss', 1],
@@ -29,69 +30,19 @@ export class Feeds {
     this.news = [];             // [{ title, link, source, t, themes }]
     this.docs = [];             // documents pour les narratives
     this.narratives = computeNarratives([], []);
-    this.status = { pump: { state: 'off', total: 0, perMin: 0, migrations: 0 }, news: {}, reddit: {}, coingecko: {} };
-    this.pumpNew = new Map();   // mint -> { name, symbol, t, handed }
-    this.pumpTimes = [];
+    // Les noms des nouveaux tokens pump.fun disent aussi ce qui est à la mode.
+    this.pump = new PumpFeed({ log, onCreate: m => { this.docs.push({ text: `${m.name} ${m.symbol}`, source: 'pump.fun', weight: 0.08, t: Date.now() }); if (this.docs.length > 4000) this.docs.splice(0, this.docs.length - 4000); } });
+    this.status = { pump: this.pump.status, news: {}, reddit: {}, coingecko: {} };
   }
 
   start() {
-    this.connectPump();
+    this.pump.start();
     this.refreshNews();
     this.newsTimer = setInterval(() => this.refreshNews(), 5 * 60000);
   }
 
-  // ------------------------------------------------------------------ pump.fun en direct
-  connectPump(delay = 0) {
-    setTimeout(() => {
-      if (typeof WebSocket === 'undefined') { this.status.pump.state = 'Node trop ancien (WebSocket absent)'; return; }
-      let ws;
-      try { ws = new WebSocket('wss://pumpportal.fun/api/data'); } catch (e) { this.status.pump.state = 'erreur'; return this.connectPump(15000); }
-      this.ws = ws;
-      ws.onopen = () => {
-        this.status.pump.state = 'connecté';
-        this.pumpRetry = 0;
-        ws.send(JSON.stringify({ method: 'subscribeNewToken' }));
-        ws.send(JSON.stringify({ method: 'subscribeMigration' }));
-        this.log('pump.fun en direct : connecté (nouveaux tokens + migrations)', 'ok', 'dex');
-      };
-      ws.onmessage = ev => {
-        let m; try { m = JSON.parse(ev.data); } catch { return; }
-        if (!m.mint) return;
-        const now = Date.now();
-        if (m.txType === 'create') {
-          this.pumpNew.set(m.mint, { name: m.name, symbol: m.symbol, t: now, handed: false, src: 'pump.fun live' });
-          this.status.pump.total++;
-          this.pumpTimes.push(now);
-          // Les noms des nouveaux tokens disent aussi ce qui est à la mode
-          this.docs.push({ text: `${m.name} ${m.symbol}`, source: 'pump.fun', weight: 0.08, t: now });
-        } else if (m.txType === 'migrate') {
-          // Token qui a fini sa courbe pump.fun : signal de force, on le (ré)injecte en priorité.
-          this.pumpNew.set(m.mint, { ...(this.pumpNew.get(m.mint) || {}), t: now, handed: false, src: 'migration pump.fun' });
-          this.status.pump.migrations++;
-        }
-        if (this.pumpNew.size > 5000) this.pumpNew.delete(this.pumpNew.keys().next().value);
-        if (this.docs.length > 4000) this.docs.splice(0, this.docs.length - 4000);
-      };
-      ws.onclose = () => {
-        this.status.pump.state = 'reconnexion…';
-        this.pumpRetry = Math.min(6, (this.pumpRetry || 0) + 1);
-        this.connectPump(2000 * 2 ** this.pumpRetry);
-      };
-      ws.onerror = () => { this.status.pump.state = 'injoignable'; };
-    }, delay);
-  }
-
   /** Tokens pump.fun à transmettre au moteur (après ~60 s, le temps que DexScreener les indexe). */
-  extraTokens(minAgeMs = 60000) {
-    const now = Date.now();
-    const out = new Map();
-    this.pumpTimes = this.pumpTimes.filter(t => now - t < 60000);
-    this.status.pump.perMin = this.pumpTimes.length;
-    for (const [mint, x] of this.pumpNew) {
-      if (!x.handed && now - x.t >= minAgeMs) { x.handed = true; out.set(mint, x.src); }
-    }
-    return out;
-  }
+  extraTokens(minAgeMs = 60000) { return this.pump.extraTokens(minAgeMs); }
 
   // ------------------------------------------------------------------ actualité & narratives
   async refreshNews() {

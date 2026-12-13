@@ -10,6 +10,8 @@ import { initMarket } from './market.js';
 import { isNewer } from './version.js';
 import { COCKPIT_HTML, updateCockpit } from './cockpit.js';
 import { chainLabel } from './config.js';
+import { PumpFeed } from './pumpfeed.js';
+import { minStakeSol } from './costs.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -49,12 +51,18 @@ function currentSigner() {
   return keypair ? keypairSigner(keypair) : null;
 }
 
+// Flux pump.fun en direct : beaucoup plus de nouveaux tokens analysés (chaque lancement capté à la seconde).
+const pump = new PumpFeed({ log: (msg, level, svc) => addLog({ t: Date.now(), msg, level, svc }) });
+const syncPump = () => (settings.pumpLive !== false ? pump.start() : pump.stop());
+
 function buildEngine() {
+  syncPump();
   // Un seul moteur à la fois : l'ancien est arrêté proprement et l'état « actif » est conservé.
   const wasRunning = engine?.running;
   engine?.dispose();
   engine = new Engine({
     settings, signer: currentSigner(),
+    hooks: { extraTokens: () => (settings.pumpLive !== false ? pump.extraTokens() : new Map()) },
     onUpdate: render,
     onLog: addLog,
     onAlert: (kind, title, body) => {
@@ -65,7 +73,7 @@ function buildEngine() {
       }
     },
     onTrade: ({ side, pos, reason }) => {
-      const msg = side === 'buy' ? `Achat ${pos.sym} (${settings.tradeSol} SOL)` : `Vente ${pos.sym} : ${reason}`;
+      const msg = side === 'buy' ? `Achat ${pos.sym} (${(+pos.solIn).toFixed(3)} SOL)` : `Vente ${pos.sym} : ${reason}`;
       toast((side === 'buy' ? '🟢 ' : '🔴 ') + msg);
       navigator.vibrate?.(side === 'buy' ? 80 : [60, 60, 60]);
       if (document.hidden && window.Notification?.permission === 'granted') {
@@ -118,6 +126,10 @@ function render() {
   $('#status').textContent = engine.running
     ? `Actif · ${ls ? `dernier scan ${time(ls.t)} · ${ls.watching} tokens surveillés` : 'premier scan…'}`
     : engine.monitoring ? 'Arrêté (pas de nouveaux achats) · positions toujours surveillées' : 'Arrêté';
+  // Ce que le capital permet : nombre de positions et mise minimale pour que les frais restent raisonnables.
+  const slots = engine.maxSlots();
+  $('#status').textContent += ` · ${slots} place${slots > 1 ? 's' : ''} pour ce capital (mise min. rentable ${minStakeSol(settings).toFixed(3)} SOL)`;
+  if (settings.pumpLive !== false && pump.status.state !== 'off') $('#status').textContent += ` · pump.fun ${pump.status.state === 'connecté' ? `${pump.status.perMin}/min` : pump.status.state}`;
   $('#status').textContent += ` · v${__APP_VERSION__}`;
 
   renderStrip($('#strip'), logs, logFilter);

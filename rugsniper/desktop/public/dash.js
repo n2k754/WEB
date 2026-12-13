@@ -12,10 +12,10 @@ const COL = { pink: '#ff2bd6', green: '#2bff88', cyan: '#22d3ee', yellow: '#facc
 const STAGE = {
   'acheté': COL.green, candidat: COL.cyan, confirmation: COL.cyan, 'attend un repli': COL.cyan, 'vérif en attente': COL.yellow,
   'anti-rug ✗': COL.red, 'qualité ✗': COL.pink, 'timing ✗': COL.violet, 'cerveau ✗': COL.violet, 'garde-fou ⛔': COL.yellow,
-  'technique ✗': COL.red, 'analyse technique…': COL.cyan, 'prix non confirmé': COL.yellow, 'gain/risque insuffisant': COL.violet, 'prix déjà parti': COL.violet, 'chute en cours': COL.red, 'simulation seulement': '#4b5275', 'filtré': '#4b5275',
+  'technique ✗': COL.red, 'analyse technique…': COL.cyan, 'pas le meilleur': '#8b93c9', 'prix non confirmé': COL.yellow, 'gain/risque insuffisant': COL.violet, 'prix déjà parti': COL.violet, 'chute en cours': COL.red, 'simulation seulement': '#4b5275', 'filtré': '#4b5275',
 };
 const HOT = new Set(['acheté', 'candidat', 'confirmation', 'attend un repli', 'analyse technique…']);           // tokens en passe d'être achetés
-const LEGEND = [['technique ✗', COL.red], ['acheté', COL.green], ['candidat / confirmation', COL.cyan], ['vérif anti-rug', COL.yellow], ['anti-rug ✗', COL.red], ['qualité ✗', COL.pink], ['timing / cerveau ✗', COL.violet], ['filtré', '#4b5275']];
+const LEGEND = [['pas le meilleur', '#8b93c9'], ['technique ✗', COL.red], ['acheté', COL.green], ['candidat / confirmation', COL.cyan], ['vérif anti-rug', COL.yellow], ['anti-rug ✗', COL.red], ['qualité ✗', COL.pink], ['timing / cerveau ✗', COL.violet], ['filtré', '#4b5275']];
 // .html = … : ne réécrit le DOM que si le contenu a changé (garde le survol, le défilement et les clics).
 Object.defineProperty(HTMLElement.prototype, 'html', { set(h) { if (this._h !== h) { this._h = h; this.innerHTML = h; } } });
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -239,7 +239,7 @@ function render() {
   lineChart($('#pfSpark'), S.equity, { color: COL.pink, axis: false });
   $('#pfWin').textContent = S.tracker.winRate == null ? '—' : `${S.tracker.winRate}%`;
   $('#pfTrades').textContent = S.tracker.trades;
-  $('#pfPos').textContent = `${S.positions.length}/${S.settings.maxPositions}`;
+  $('#pfPos').textContent = `${S.positions.length}/${S.capital?.slots ?? S.settings.maxPositions}`;
   // SOL
   const sol = S.sol.filter(p => p[0] >= Date.now() - range);
   $('#chPrice').textContent = solPx ? `$${fmt(solPx, 2)}` : '—';
@@ -351,7 +351,8 @@ function renderTA() {
 }
 function renderDecisions() {
   const f = S.funnel || {};
-  $('#funnel').html = [['analysés', f.analysed], ['filtrés', f.filtered], ['qualité ✗', f.quality], ['technique ✗', f.ta], ['timing ✗', f.timing], ['cerveau ✗', f.brain], ['achetés', f.bought]]
+  const cap = S.capital;
+  $('#funnel').html = (cap ? `<span>capital → <b>${cap.slots}</b> place${cap.slots > 1 ? 's' : ''} · mise min. rentable <b>${fmt(cap.minStake, 3)} SOL</b> (frais ≤ ${cap.maxFeePct}%)</span>` : '') + [['analysés', f.analysed], ['filtrés', f.filtered], ['qualité ✗', f.quality], ['technique ✗', f.ta], ['timing ✗', f.timing], ['cerveau ✗', f.brain], ['pas le meilleur', f.rank], ['achetés', f.bought]]
     .map(([k, v]) => `<span>${k} <b>${v ?? 0}</b></span>`).join('<span style="border:0">→</span>');
   const icon = ok => (ok === true ? '<span class="v1">✓</span>' : ok === false ? '<span class="v-1">✗</span>' : '<span class="v0">–</span>');
   $('#decisions').html = (S.decisions || []).length ? S.decisions.map(d => `<div class="dec${d.mint === sel ? ' sel' : ''}" data-mint="${esc(d.mint)}">

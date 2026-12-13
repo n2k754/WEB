@@ -71,6 +71,13 @@ export const DEFAULTS = {
   maxExposurePct: 70,         // garde-fou : part max du capital engagée en positions
   maxLossTradePct: 4,         // budget de risque : perte max d'un trade (si le stop saute) en % du capital
   maxEntriesPerScan: 2,       // nouveaux achats max par cycle : il choisit les meilleurs, pas tous
+  bestPick: true,             // n'achète que les meilleurs candidats (comparés à ceux des 20 dernières minutes)
+  bestPickTop: 50,            // « top X % » exigé quand toutes les places sont libres (plus exigeant quand elles se remplissent)
+  autoSlots: true,            // nombre de positions adapté au capital : chaque mise doit rester rentable malgré les frais
+  maxFeePct: 8,               // frais max acceptés par trade (transactions + dépôt du compte de token), en % de la mise
+  watchMax: 500,              // tokens suivis en même temps
+  scanBatch: 210,             // tokens ré-analysés à chaque cycle (7 requêtes DexScreener)
+  pumpLive: true,             // flux pump.fun en direct : chaque nouveau token est capté à la seconde
 
   // --- Analyse technique façon TradingView (bougies 1 min GeckoTerminal) ---
   useTA: true,                // EMA, VWAP, RSI, MACD, volume + vetos (dump, pic, RSI extrême) avant chaque achat
@@ -161,6 +168,8 @@ export const FIELDS = [
     ['tradeSol', 'Mise de base par trade (SOL)', 'num'],
     ['maxTradePct', 'Mise max par trade (% du capital)', 'num'],
     ['maxPositions', 'Positions simultanées max', 'num'],
+    ['autoSlots', 'Nombre de positions adapté au capital', 'bool'],
+    ['maxFeePct', 'Frais max par trade (% de la mise)', 'num'],
     ['reserveSol', 'Réserve frais (SOL)', 'num'],
     ['dailyLossLimitSol', 'Perte max / jour (SOL)', 'num'],
     ['maxLossTradePct', 'Perte max par trade (% du capital, si stop)', 'num'],
@@ -170,6 +179,13 @@ export const FIELDS = [
     ['maxExposurePct', 'Garde-fou : capital max engagé (%)', 'num'],
     ['slippageBps', 'Slippage (bps, 1500 = 15 %)', 'num'],
     ['priorityMaxLamports', 'Priority fee max (lamports)', 'num'],
+  ]],
+  ['Choix du meilleur token', [
+    ['bestPick', 'N’acheter que les meilleurs candidats (classement)', 'bool'],
+    ['bestPickTop', 'Top X % exigé (places libres)', 'num'],
+    ['watchMax', 'Tokens suivis en même temps', 'num'],
+    ['scanBatch', 'Tokens ré-analysés par cycle', 'num'],
+    ['pumpLive', 'Flux pump.fun en direct', 'bool'],
   ]],
   ['Analyse technique (façon TradingView)', [
     ['useTA', 'Analyse technique avant chaque achat (EMA, VWAP, RSI, MACD, volume)', 'bool'],

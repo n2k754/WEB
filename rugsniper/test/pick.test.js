@@ -1,0 +1,52 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { rankCandidate, RankBook, pickBar } from '../src/pick.js';
+import { capitalSlots, minStakeSol, roundTripCostSol, ACCOUNT_RENT_SOL } from '../src/costs.js';
+import { DEFAULTS } from '../src/config.js';
+
+test('coûts : aller-retour = 2 transactions + dépôt du compte (Solana seulement)', () => {
+  const s = { priorityMaxLamports: 2_000_000, maxFeePct: 8 };
+  assert.ok(Math.abs(roundTripCostSol(s) - (2 * 0.001005 + ACCOUNT_RENT_SOL)) < 1e-9);
+  assert.ok(roundTripCostSol(s, 'base') < roundTripCostSol(s));
+  assert.ok(Math.abs(minStakeSol(s) - roundTripCostSol(s) / 0.08) < 1e-9);
+});
+
+test('nombre de positions selon le capital : 25 $ ≈ 0,43 SOL → quelques positions rentables, gros capital → max', () => {
+  const s = { ...DEFAULTS };
+  const small = capitalSlots(0.43, s);
+  assert.ok(small >= 2 && small <= 5, `0,43 SOL → ${small}`);
+  assert.equal(capitalSlots(0.06, s), 1);
+  assert.equal(capitalSlots(50, s), s.maxPositions);
+  assert.equal(capitalSlots(0.43, { ...s, autoSlots: false }), s.maxPositions);
+});
+
+test('rang : score + qualité du pari + fraîcheur', () => {
+  const s = { minRewardRisk: 2.5 };
+  const a = rankCandidate({ m: { score: 70, ageMin: 3 } }, { rr: 5 }, s);
+  const b = rankCandidate({ m: { score: 70, ageMin: 20 } }, { rr: 2.5 }, s);
+  assert.ok(a > b);
+  assert.equal(rankCandidate({ m: { score: 60, ageMin: 9 }, brain: { score: 66 } }, null, s), 66);
+});
+
+test('barre : il faut être dans le haut du classement, et plus encore quand il reste peu de places', () => {
+  const book = new RankBook();
+  const t0 = Date.now();
+  for (let i = 0; i < 40; i++) book.add('m' + i, 50 + i, t0);   // rangs 50 … 89
+  book.add('m0', 99, t0 + 1000);                                 // même token dans la minute : ignoré
+  assert.equal(book.size, 40);
+  const empty = pickBar(book, { free: 4, slots: 4, top: 50 });
+  const last = pickBar(book, { free: 1, slots: 4, top: 50 });
+  assert.equal(empty.topPct, 50);
+  assert.ok(last.topPct < empty.topPct);
+  assert.ok(last.bar > empty.bar, `${last.bar} > ${empty.bar}`);
+  assert.equal(empty.bar, 70);
+  assert.equal(pickBar(new RankBook(), { free: 2, slots: 2 }).bar, null, 'pas assez de comparaisons');
+});
+
+test('fenêtre glissante : les vieux rangs sortent du classement', () => {
+  const book = new RankBook(60_000);
+  book.add('a', 90, 0);
+  book.add('b', 60, 120_000);
+  assert.equal(book.size, 1);
+  assert.equal(book.quantile(0.5), 60);
+});
