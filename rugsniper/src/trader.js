@@ -1,5 +1,6 @@
-// Exécution des ordres : Jupiter (agrégateur, route aussi pump.fun / PumpSwap / Raydium / Meteora)
-// signé localement avec la clé du bot puis envoyé au RPC Solana. Mode « paper » = simulation.
+// Exécution des ordres : tokens pump.fun via PumpPortal (transaction construite par PumpPortal, signée ici),
+// les autres via Jupiter (agrégateur, route aussi PumpSwap / Raydium / Meteora), Jupiter servant aussi de secours.
+// Signé localement avec la clé du bot puis envoyé au RPC Solana. Mode « paper » = simulation.
 import { VersionedTransaction, SystemProgram, Transaction, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
 import { SOL_MINT } from './config.js';
 import * as J from './jupiter.js';
@@ -8,6 +9,11 @@ import { txFeeSol, ACCOUNT_RENT_SOL } from './costs.js';
 // RPC publics essayés après celui des réglages (le RPC officiel refuse souvent les navigateurs mobiles).
 export const FALLBACK_RPCS = ['https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com'];
 let lastGoodRpc = null;
+
+// API « locale » de PumpPortal : renvoie la transaction d'achat/vente pump.fun (courbe ou PumpSwap) à signer soi-même.
+// La clé privée ne quitte jamais l'appareil. PumpPortal prélève une petite commission par trade (voir pumpportal.fun).
+export const PUMPPORTAL_TRADE = 'https://pumpportal.fun/api/trade-local';
+export const isPumpToken = (mint, dex) => dex === 'pumpfun' || dex === 'pumpswap' || /pump$/.test(String(mint));
 
 export class Rpc {
   constructor(url) { this.urls = [...new Set([url, ...FALLBACK_RPCS].filter(Boolean))]; this.id = 0; }
@@ -64,12 +70,12 @@ export class Rpc {
   }
   async confirm(sig, lastValidBlockHeight, timeoutMs = 60_000, rebroadcast = () => {}) {
     const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      await sleep(1500);
+    for (let i = 0; Date.now() - start < timeoutMs; i++) {
+      await sleep(i < 20 ? 700 : 1500); // les memecoins bougent vite : on sait au plus tôt si l'ordre est passé
       const st = (await this.call('getSignatureStatuses', [[sig]])).value[0];
       if (st?.err) throw new Error(`Transaction échouée ${JSON.stringify(st.err)} (${sig})`);
       if (st && (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized')) return sig;
-      if (lastValidBlockHeight) {
+      if (lastValidBlockHeight && i % 4 === 3) {
         const h = await this.call('getBlockHeight', [{ commitment: 'confirmed' }]);
         if (h > lastValidBlockHeight) throw new Error(`Transaction expirée (${sig})`);
       }
@@ -136,6 +142,35 @@ export class LiveTrader {
     this.rpc = new Rpc(settings.rpcUrl);
     this.jup = new Jupiter(settings.jupiterBase, settings.jupiterApiKey);
     this.owner = this.signer.owner;
+    this.fetch = (...a) => fetch(...a);
+  }
+
+  usePump(mint, dex) { return this.s.pumpTrade !== false && isPumpToken(mint, dex); }
+
+  /** Transaction PumpPortal prête à signer (+ hauteur de bloc limite pour la confirmation). */
+  async pumpTx(action, mint, amount, denominatedInSol) {
+    const heightP = this.rpc.call('getBlockHeight', [{ commitment: 'confirmed' }]).catch(() => null);
+    const body = {
+      publicKey: this.owner, action, mint, amount, denominatedInSol: denominatedInSol ? 'true' : 'false',
+      slippage: Math.max(1, Math.round((Number(this.s.slippageBps) || 1500) / 100)),
+      priorityFee: Math.max(0, Number(this.s.priorityMaxLamports) || 0) / LAMPORTS_PER_SOL,
+      pool: 'auto',
+    };
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    let r;
+    try {
+      r = await this.fetch(PUMPPORTAL_TRADE, { method: 'POST', signal: ctrl.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    } catch (e) { throw new Error(`PumpPortal ${e.name === 'AbortError' ? 'délai dépassé' : 'injoignable'}`); } finally { clearTimeout(t); }
+    if (r.status !== 200) throw new Error(`PumpPortal HTTP ${r.status} ${(await r.text().catch(() => '')).slice(0, 120)}`);
+    const tx = VersionedTransaction.deserialize(new Uint8Array(await r.arrayBuffer()));
+    const h = await heightP;
+    return { tx, lastValid: h ? h + 150 : null };
+  }
+
+  /** Solde du token lu sur la blockchain (frais, juste après confirmation). */
+  async freshTokenRaw(mint) {
+    try { return await this.rpc.tokenBalanceRaw(this.owner, mint); } catch { return this.tokenRaw(mint).catch(() => 0n); }
   }
   /** Solde SOL : via Jupiter (sans RPC), sinon via RPC. */
   async balance() {
@@ -178,7 +213,29 @@ export class LiveTrader {
     }
   }
 
-  async buy(mint, sol) {
+  async buy(mint, sol, price, { dex } = {}) {
+    if (this.usePump(mint, dex)) {
+      let submitted = false;
+      try {
+        const { tx, lastValid } = await this.pumpTx('buy', mint, sol, true);
+        submitted = true; // à partir d'ici l'ordre a pu partir : jamais de second achat en secours
+        const sig = await this.signer.send(tx, this.rpc, lastValid);
+        let raw = 0n;
+        for (let i = 0; i < 8 && raw === 0n; i++) { raw = await this.freshTokenRaw(mint); if (raw === 0n) await sleep(600); }
+        // Achat confirmé mais solde pas encore visible : estimation au prix payé (pump.fun : 6 décimales), corrigée à la vente.
+        if (raw === 0n && price > 0) raw = BigInt(Math.floor((sol / price) * 0.97 * 1e6));
+        return { sig, tokenRaw: raw, via: 'pump.fun (PumpPortal)' };
+      } catch (e) {
+        if (submitted) throw e;
+        // PumpPortal indisponible : Jupiter prend le relais
+        const r = await this.jupBuy(mint, sol).catch(e2 => { throw new Error(`${e.message} | Jupiter : ${e2.message}`); });
+        return { ...r, via: `${r.via} (PumpPortal : ${e.message})` };
+      }
+    }
+    return this.jupBuy(mint, sol);
+  }
+
+  async jupBuy(mint, sol) {
     const lamports = Math.floor(sol * LAMPORTS_PER_SOL);
     const { sig, outRaw, via } = await this.swap(SOL_MINT, mint, lamports);
     let raw = outRaw != null ? BigInt(outRaw) : 0n;
@@ -191,10 +248,36 @@ export class LiveTrader {
     return { sig, tokenRaw: raw, via };
   }
 
-  async sell(mint, pct) {
+  async sell(mint, pct, price, { dex } = {}) {
+    if (this.usePump(mint, dex)) {
+      // Solde du token, solde SOL et transaction demandés en même temps : la vente part au plus vite.
+      const builtP = this.pumpTx('sell', mint, `${Math.min(100, Math.max(1, Math.round(pct)))}%`, false);
+      builtP.catch(() => {});
+      const [held, before] = await Promise.all([this.freshTokenRaw(mint), this.rpc.solBalance(this.owner).catch(() => null)]);
+      if (held === 0n) return { sig: null, solOut: 0, soldRaw: 0n };
+      const amount = pct >= 100 ? held : (held * BigInt(Math.round(pct * 100))) / 10000n;
+      let submitted = false;
+      try {
+        const { tx, lastValid } = await builtP;
+        submitted = true;
+        const sig = await this.signer.send(tx, this.rpc, lastValid);
+        const after = await this.rpc.solBalance(this.owner).catch(() => null);
+        // SOL reçu = écart de solde (net des frais) ; à défaut, estimation au prix du moment.
+        const solOut = before != null && after != null ? Math.max(0, after - before) : price > 0 ? (Number(amount) / 1e6) * price * 0.97 : 0;
+        return { sig, solOut, soldRaw: amount, via: 'pump.fun (PumpPortal)' };
+      } catch (e) {
+        if (submitted) throw e;
+        const r = await this.jupSell(mint, held, amount).catch(e2 => { throw new Error(`${e.message} | Jupiter : ${e2.message}`); });
+        return { ...r, via: `${r.via} (PumpPortal : ${e.message})` };
+      }
+    }
     const held = await this.tokenRaw(mint);
     if (held === 0n) return { sig: null, solOut: 0, soldRaw: 0n };
     const amount = pct >= 100 ? held : (held * BigInt(Math.round(pct * 100))) / 10000n;
+    return this.jupSell(mint, held, amount);
+  }
+
+  async jupSell(mint, held, amount) {
     const { sig, outRaw, via } = await this.swap(mint, SOL_MINT, amount);
     return { sig, solOut: Number(outRaw || 0) / LAMPORTS_PER_SOL, soldRaw: amount, via };
   }

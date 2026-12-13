@@ -93,6 +93,7 @@ function buildEngine() {
     hooks: {
       extraTokens: () => (settings.pumpLive ? feeds.extraTokens() : new Map()),
       scoreBoost: pair => (settings.useNarratives ? narrativeBoost(pair, feeds.narratives, settings.narrativeMaxBonus) : null),
+      pump: feeds.pump, // prix pump.fun trade par trade : achats sur rafale, sorties instantanées, créateur qui vend
     },
   });
   if (wasRunning) engine.start().catch(e => addLog(e.message, 'err'));
@@ -184,7 +185,7 @@ function snapshot() {
     dayPnl: engine.state.dayPnl || 0,
     equity: series.equity.slice(-720),
     sol: series.sol.slice(-360),
-    positions: engine.positions.map(p => ({ id: p.id, sym: p.sym, name: p.name, mint: p.mint, url: p.url, chain: p.chain, pairAddress: p.pairAddress, solIn: p.solIn, solOut: p.solOut, valueSol: p.valueSol, pnlPct: p.pnlPct, openedAt: p.openedAt, tp1Done: p.tp1Done, theme: p.theme })),
+    positions: engine.positions.map(p => ({ id: p.id, sym: p.sym, name: p.name, mint: p.mint, url: p.url, chain: p.chain, pairAddress: p.pairAddress, solIn: p.solIn, solOut: p.solOut, valueSol: p.valueSol, pnlPct: p.pnlPct, openedAt: p.openedAt, tp1Done: p.tp1Done, theme: p.theme, priceSrc: p.priceSrc })),
     trades: engine.state.trades.filter(t => t.mode === settings.mode).slice(0, 60).map(t => ({ sym: t.sym, pnlSol: t.pnlSol, x: t.solOut / t.solIn, openedAt: t.openedAt, closedAt: t.closedAt, reason: t.closeReason, url: t.url, theme: t.theme })),
     radar: engine.radar.slice(0, 160).map(r => ({
       mint: r.mint, sym: r.pair.baseToken.symbol, name: r.pair.baseToken.name, score: r.score, stage: r.stage, theme: r.theme,

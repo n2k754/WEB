@@ -35,14 +35,20 @@ export function loadState() {
   return st;
 }
 
+// Créateur d'un token pump.fun qui vend : au-delà de ces parts de ses tokens, plus d'achat / sortie immédiate.
+export const DEV_SELL_BLOCK_PCT = 10;
+export const DEV_SELL_EXIT_PCT = 20;
+
 export class Engine {
   /**
    * hooks (optionnels, utilisés par la version PC) :
    *  - extraTokens() → Map(mint → source) : flux supplémentaires Solana (ex. pump.fun en direct) ;
-   *  - scoreBoost(pair, m) → { bonus, tags, theme } : bonus de narrative/actualité.
+   *  - scoreBoost(pair, m) → { bonus, tags, theme } : bonus de narrative/actualité ;
+   *  - pump : PumpFeed (flux pump.fun trade par trade) → prix en direct, sortie à chaque trade, créateur qui vend.
    */
   constructor({ settings, signer, onUpdate, onLog, onTrade, onAlert, hooks = {} }) {
     this.hooks = hooks;
+    this.pump = hooks.pump || null;
     this.stats = { analyzed: 0, checked: 0, rejected: 0, bought: 0, scanMs: 0, checkMs: 0 };
     this.s = settings;
     configureJupiter(settings);
@@ -76,7 +82,11 @@ export class Engine {
     this.lastScan = null;
     this.alive = true;
     this.timers = {};
+    this.ticks = {};             // fonction de chaque boucle (pour la relancer tout de suite)
+    this.inLoop = new Set();     // boucles en cours d'exécution
+    this.pumpTimers = new Map(); // mint -> minuterie de la prochaine évaluation sur le flux pump.fun
     this.makeTrader();
+    if (this.pump) this.bindPump();
     this.ensureMonitor(); // reprend la surveillance des positions ouvertes (ex. après rechargement)
   }
 
@@ -86,6 +96,10 @@ export class Engine {
     this.running = false;
     Object.values(this.timers).forEach(clearTimeout);
     this.timers = {};
+    for (const t of this.pumpTimers.values()) clearTimeout(t);
+    this.pumpTimers.clear();
+    clearTimeout(this.fastUi);
+    if (this.pump && this.pumpPrev) Object.assign(this.pump, this.pumpPrev);
   }
 
   makeTrader() {
@@ -166,12 +180,109 @@ export class Engine {
     if (this.timers[name]) return; // jamais deux boucles du même nom
     const tick = async () => {
       if (!this.alive || !keepGoing()) { delete this.timers[name]; return; }
-      try { await fn(); } catch (e) { this.log(`${name === 'scan' ? 'Scan' : 'Suivi'} : ${e.message}`, 'err', 'dex'); }
+      this.inLoop.add(name);
+      try { await fn(); } catch (e) { this.log(`${name === 'scan' ? 'Scan' : 'Suivi'} : ${e.message}`, 'err', 'dex'); } finally { this.inLoop.delete(name); }
       if (this.alive && keepGoing()) this.timers[name] = setTimeout(tick, every);
       else delete this.timers[name];
       this.onUpdate();
     };
+    this.ticks[name] = tick;
     this.timers[name] = setTimeout(tick, 0);
+  }
+
+  /** Relance une boucle tout de suite (si elle attend son prochain tour). */
+  wake(name) {
+    if (!this.timers[name] || this.inLoop.has(name) || !this.ticks[name]) return false;
+    clearTimeout(this.timers[name]);
+    this.timers[name] = setTimeout(this.ticks[name], 0);
+    return true;
+  }
+
+  // ------------------------------------------------------------------ pump.fun en temps réel
+  bindPump() {
+    const f = this.pump;
+    this.pumpPrev = { onTick: f.onTick, onDevSell: f.onDevSell, onActivity: f.onActivity }; // rendus au flux par dispose()
+    const chain = (prev, fn) => (...a) => { try { prev?.(...a); } finally { if (this.alive) fn(...a); } };
+    f.onTick = chain(f.onTick, mint => this.fastTick(mint));
+    f.onDevSell = chain(f.onDevSell, (mint, T) => this.devSold(mint, T));
+    f.onActivity = chain(f.onActivity, mint => this.poke(mint));
+    for (const p of this.positions) f.hold(p.mint);
+  }
+
+  /** Paire calculée en direct depuis les trades pump.fun (null si coupé, migré ou inconnu). */
+  tapePair(mint, sol, maxIdleMs) {
+    if (!this.pump || this.s.pumpTape === false || this.s.pumpLive === false || !(sol > 0) || this.pump.status.state !== 'connecté') return null; // flux coupé : DexScreener
+    return this.pump.pairOf(mint, sol, Date.now(), maxIdleMs);
+  }
+
+  /** Rafale d'achats sur un token suivi : analysé tout de suite, sans attendre le prochain cycle. */
+  poke(mint) {
+    if (!this.running || this.s.pumpFastEntry === false || this.s.pumpTape === false) return;
+    const w = this.watch.get(mint);
+    if (!w || this.analyzing.has(mint) || this.opening.has(mint) || this.busy.has(mint)) return;
+    w.nextCheck = 0;
+    const now = Date.now();
+    if (now - (this.lastWake || 0) >= 400 && this.wake('scan')) this.lastWake = now;
+  }
+
+  /**
+   * Nouveau trade sur un token en position : la position est réévaluée aussitôt (stop, cibles, rug),
+   * au plus toutes les 150 ms ; le dernier trade d'une rafale est toujours évalué.
+   */
+  fastTick(mint) {
+    if (this.pumpTimers.has(mint)) return;
+    const wait = Math.max(0, 150 - (Date.now() - (this.lastFast?.[mint] || 0)));
+    const run = () => {
+      this.pumpTimers.delete(mint);
+      (this.lastFast ||= {})[mint] = Date.now();
+      const pos = this.positions.find(p => p.mint === mint);
+      if (!pos || this.busy.has(mint)) return;
+      if (!(this.solLast > 0)) { solUsd().then(v => { this.solLast = v; }).catch(() => {}); return; }
+      const pair = this.pump.pairOf(mint, this.solLast, Date.now(), 10 * 60_000);
+      if (!pair || (this.s.pumpTape === false && !this.devExitNeeded(pair))) return;
+      const ex = this.evalPos(pos, pair, priceInSol(pair, this.solLast));
+      if (ex) ex.finally(() => this.onUpdate());
+      else this.fastUpdate();
+    };
+    if (wait === 0) run(); else this.pumpTimers.set(mint, setTimeout(run, wait));
+  }
+
+  /** Affichage rafraîchi au plus 4 fois par seconde pendant le suivi trade par trade. */
+  fastUpdate() {
+    if (this.fastUi) return;
+    this.fastUi = setTimeout(() => { this.fastUi = null; this.onUpdate(); }, 250);
+  }
+
+  devExitNeeded(pair) { return this.s.pumpDevSellExit !== false && (pair?.live?.devSoldPct ?? 0) >= DEV_SELL_EXIT_PCT; }
+
+  /** Le créateur vend : sortie immédiate des positions sur ce token, et plus aucun achat. */
+  devSold(mint, T) {
+    const pct = Math.round(T.devSoldPct || 0);
+    if (pct >= DEV_SELL_EXIT_PCT) { this.blacklist.add(mint); this.watch.delete(mint); }
+    const pos = this.positions.find(p => p.mint === mint);
+    if (!pos) return;
+    if (pct < DEV_SELL_EXIT_PCT && !pos.devWarned) { pos.devWarned = true; this.log(`⚠ ${pos.sym} : le créateur a vendu ${pct}% de ses tokens`, 'warn', 'rug'); }
+    if (pct >= DEV_SELL_EXIT_PCT) { this.lastFast && delete this.lastFast[mint]; this.fastTick(mint); }
+  }
+
+  /**
+   * Décision de sortie pour une position avec une paire donnée (DexScreener ou flux pump.fun).
+   * La liquidité n'est comparée qu'à celle mesurée par la même source à l'achat (sinon faux signal de rug).
+   */
+  evalPos(pos, pair, price) {
+    if (!(price > 0)) return null;
+    const src = pair.live ? 'tape' : 'dex';
+    pos.peakPrice = Math.max(pos.peakPrice, price);
+    pos.pnlPct = (price / pos.entryPrice - 1) * 100;
+    pos.valueSol = pos.units * price;
+    pos.priceSrc = src;
+    pos.priceAt = Date.now();
+    const same = (pos.liqSrc || 'dex') === src;
+    let d = this.devExitNeeded(pair) ? { pct: 100, reason: `RUG : le créateur vend (${pair.live.devSoldPct}% de ses tokens)`, urgent: true } : null;
+    d ||= exitDecision(pos, same ? pair : { ...pair, liquidity: {} }, price, this.s);
+    pos.lastPrice = price;
+    if (same) pos.liq = pair.liquidity?.usd ?? null;
+    return d ? this.exit(pos, d, price) : null;
   }
 
   /** PnL latent (positions ouvertes, au prix du moment). */
@@ -255,18 +366,30 @@ export class Engine {
     this.lastScan = { t: now, discovered: this.discovered ?? tokens.size, watching: this.watch.size, chains: new Set([...this.watch.values()].map(w => w.chain)).size, ms: Date.now() - t0 };
     if (!due.length) return;
 
-    const [pairs, sol] = await Promise.all([fetchPairs(due, { ttlMs: 1000 }), solUsd()]);
+    if (this.pump) { this.pump.trackMin = Number(s.pumpTrackMin) || 20; this.pump.trackMax = Number(s.pumpTrackMax) || 300; }
+    const sol = await solUsd();
+    this.solLast = sol;
+    // Tokens pump.fun suivis trade par trade : prix et activité en direct, DexScreener seulement pour les réseaux (toutes les 20 s).
+    const tape = new Map();
+    for (const mint of due) { const tp = this.tapePair(mint, sol); if (tp) tape.set(mint, tp); }
+    const dexDue = due.filter(m => !tape.has(m) || now - (this.watch.get(m).dexAt || 0) > 20_000);
+    const pairs = dexDue.length ? await fetchPairs(dexDue, { ttlMs: 1000 }) : new Map();
     this.lastScan.ms = Date.now() - t0; // découverte + prix : durée totale d'un cycle d'analyse
     this.stats.scanMs = this.lastScan.ms;
     const candidates = [];
     const brain = s.brainOn !== false ? this.brainCtx() : null;
     let passed = 0;
     for (const mint of due) {
-      const pair = pairs.get(mint);
       const w = this.watch.get(mint);
+      const dex = pairs.get(mint);
+      if (dex) { w.dexAt = now; w.dexInfo = dex.info; w.dexCreated = dex.pairCreatedAt; }
+      const tp = tape.get(mint);
+      const pair = tp && (!dex || dex.dexId === 'pumpfun') ? { ...tp, info: dex?.info || w.dexInfo || {}, pairCreatedAt: w.dexCreated || tp.pairCreatedAt } : dex;
       if (!pair) { w.nextCheck = now + 30_000; continue; }
       recordSample(w, pair, now);
       const m0 = marketCheck(pair, s, now);
+      if ((pair.live?.devSoldPct ?? 0) >= DEV_SELL_BLOCK_PCT) { m0.pass = false; m0.fails.push(`le créateur a vendu ${pair.live.devSoldPct}% de ses tokens`); }
+      else if (pair.live) m0.reasons.push(`pump.fun en direct (${pair.live.buyers5} acheteurs/5 min, courbe ${pair.live.curvePct}%)`);
       const boost = this.hooks.scoreBoost?.(pair, m0); // narratives/actualité (PC)
       if (boost?.bonus) { m0.score = Math.min(100, m0.score + boost.bonus); m0.reasons.push(...boost.tags); }
       if (boost) m0.theme = boost.theme;
@@ -276,7 +399,7 @@ export class Engine {
       this.pushRadar({ mint, pair, src: w.src, ...m0, stage: live ? 'simulation seulement' : m0.pass ? 'candidat' : 'filtré' });
       if (m0.pass) passed++;
       if (live) { w.nextCheck = now + 60_000; continue; }
-      const retryIn = m0.ageMin <= 10 ? 8_000 : 20_000; // sniper : les tokens très jeunes sont revus plus souvent
+      const retryIn = pair.live ? 3_000 : m0.ageMin <= 10 ? 8_000 : 20_000; // flux en direct : revu souvent, sans coût réseau // sniper : les tokens très jeunes sont revus plus souvent
       if (!m0.pass) { this.funnel.filtered++; w.nextCheck = now + retryIn; continue; }
       // 1) qualité : volume truqué, liquidité ridicule, pump déjà fait, vendeurs dominants
       const q = qualityCheck(pair, m0, s);
@@ -481,7 +604,8 @@ export class Engine {
     const balP = Promise.resolve(this.trader.balance()); // lecture du solde en parallèle du prix frais
     balP.catch(() => {});
     if (plan) {
-      const fresh = await fetchPairs([mint], { ttlMs: 0 }).then(r => r.get(mint)).catch(() => null);
+      const fresh = this.tapePair(mint, solUsdPrice) || await fetchPairs([mint], { ttlMs: 0 }).then(r => r.get(mint)).catch(() => null);
+      if ((fresh?.live?.devSoldPct ?? 0) >= DEV_SELL_BLOCK_PCT) return retry('créateur vendeur', `le créateur a vendu ${fresh.live.devSoldPct}% de ses tokens`, 120_000);
       const p = fresh ? priceInSol(fresh, solUsdPrice) : 0;
       if (p > 0) {
         const move = (p / buyPrice - 1) * 100;
@@ -556,7 +680,7 @@ export class Engine {
     this.busy.add(mint);
     if (this.signer?.kind === 'phantom' && s.mode === 'live') this.log(`Valide l’achat de ${sym} dans Phantom…`, 'warn', 'phantom');
     try {
-      const r = await this.trader.buy(mint, sol, price, { chain: pair.chainId || 'solana' });
+      const r = await this.trader.buy(mint, sol, price, { chain: pair.chainId || 'solana', dex: pair.dexId });
       this.addFee(txFeeSol(s) + ((pair.chainId || 'solana') === 'solana' ? ACCOUNT_RENT_SOL : 0));
       if (s.mode === 'live' && decimals == null) decimals = await this.decimalsOf(mint);
       const units = s.mode === 'live' ? Number(r.tokenRaw) / 10 ** decimals : r.tokenRaw;
@@ -565,11 +689,12 @@ export class Engine {
         id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), mode: s.mode, open: true, mint, sym, chain: pair.chainId || 'solana',
         name: pair.baseToken.name, url: pair.url, pairAddress: pair.pairAddress, dexId: pair.dexId,
         decimals, units, solIn: sol, solOut: 0, entryPrice, peakPrice: entryPrice,
-        lastPrice: price, entryLiq: pair.liquidity?.usd || null, openedAt: Date.now(), tp1Done: false,
+        lastPrice: price, entryLiq: pair.liquidity?.usd || null, liqSrc: pair.live ? 'tape' : 'dex', openedAt: Date.now(), tp1Done: false,
         buySig: r.sig, sells: [], plan, score: meta.score ?? null, src: meta.src ?? null, feat: meta.feat ?? null,
         theme: this.radar.find(x => x.mint === mint)?.theme || null,
       };
       this.state.positions.push(pos);
+      this.pump?.hold(mint); // chaque trade sur ce token réévalue la position
       this.stats.bought++;
       this.blacklist.add(mint); this.watch.delete(mint);
       this.save();
@@ -591,22 +716,20 @@ export class Engine {
   async monitor() {
     const open = this.positions;
     if (!open.length) return;
-    const pairs = await fetchPairs(open.map(p => p.mint), { ttlMs: 1000 });
     const sol = await solUsd();
+    this.solLast = sol;
+    // Flux pump.fun d'abord (prix du dernier trade) ; DexScreener pour les autres (migrés, autres DEX, flux coupé).
+    const tape = new Map();
+    for (const pos of open) { const tp = this.tapePair(pos.mint, sol, 10 * 60_000); if (tp) tape.set(pos.mint, tp); }
+    const rest = open.filter(p => !tape.has(p.mint)).map(p => p.mint);
+    const pairs = rest.length ? await fetchPairs(rest, { ttlMs: 1000 }) : new Map();
     this.dexTicks = (this.dexTicks || 0) + 1;
     const exits = [];
     for (const pos of open) {
-      const pair = pairs.get(pos.mint);
+      const pair = tape.get(pos.mint) || pairs.get(pos.mint);
       if (!pair || this.busy.has(pos.mint)) continue;
-      const price = priceInSol(pair, sol);
-      if (!(price > 0)) continue;
-      pos.peakPrice = Math.max(pos.peakPrice, price);
-      pos.pnlPct = (price / pos.entryPrice - 1) * 100;
-      pos.valueSol = pos.units * price;
-      const d = exitDecision(pos, pair, price, this.s);
-      pos.lastPrice = price;
-      pos.liq = pair.liquidity?.usd ?? null;
-      if (d) exits.push(this.exit(pos, d, price)); // toutes les ventes partent en même temps
+      const ex = this.evalPos(pos, pair, priceInSol(pair, sol));
+      if (ex) exits.push(ex); // toutes les ventes partent en même temps
     }
     await Promise.allSettled(exits);
     this.lastTick = Date.now();
@@ -620,7 +743,7 @@ export class Engine {
     this.log(`← Vente ${d.pct}% ${pos.sym} : ${d.reason}`, d.urgent ? 'err' : 'info', d.urgent && /RUG/.test(d.reason) ? 'rug' : 'bot');
     if (this.signer?.kind === 'phantom' && this.s.mode === 'live') this.log(`Valide la vente de ${pos.sym} dans Phantom…`, 'warn', 'phantom');
     try {
-      const r = await this.trader.sell(pos.mint, d.pct, price);
+      const r = await this.trader.sell(pos.mint, d.pct, price, { dex: pos.dexId });
       this.addFee(txFeeSol(this.s));
       pos.solOut += r.solOut;
       pos.units = d.pct >= 100 ? 0 : pos.units * (1 - d.pct / 100);
@@ -646,6 +769,7 @@ export class Engine {
     this.state.trades.unshift({ ...pos });
     this.state.trades = this.state.trades.slice(0, 300);
     this.state.positions = this.state.positions.filter(p => p !== pos);
+    if (!this.state.positions.some(p => p.open && p.mint === pos.mint)) this.pump?.release(pos.mint);
     this.log(`Position ${pos.sym} fermée : ${pos.pnlSol >= 0 ? '+' : ''}${pos.pnlSol.toFixed(4)} SOL (${reason})`, pos.pnlSol >= 0 ? 'ok' : 'warn');
     if (-this.state.dayPnl >= this.s.dailyLossLimitSol && this.running) { this.onAlert('dayloss', 'Perte max du jour atteinte', 'Le bot est arrêté'); this.stop('perte max du jour atteinte'); }
   }

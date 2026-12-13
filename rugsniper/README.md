@@ -5,7 +5,7 @@ Application mobile installable (PWA) qui :
 1. **scanne le marché en direct** via l’API DexScreener (nouveaux profils, boosts) + les nouveaux pools GeckoTerminal ;
 2. **note chaque token** (âge, market cap, liquidité, volume 5 min, achats/ventes, momentum, réseaux) ;
 3. **vérifie les pièges à rug on-chain** : mint authority et freeze authority révoquées, concentration des holders (top 10, plus gros holder) ;
-4. **achète automatiquement** les meilleurs candidats via Jupiter (route pump.fun, PumpSwap, Raydium, Meteora…) ;
+4. **achète automatiquement** les meilleurs candidats : tokens pump.fun via PumpPortal, les autres via Jupiter (PumpSwap, Raydium, Meteora…) ;
 5. **décide lui-même des prix** : pour chaque token, le bot estime le *gain possible* (score, place pour monter, flux acheteur, jeunesse) et le *risque* (volatilité), n'achète que si gain ≥ 2 × risque, refuse de courir après un prix qui a déjà bondi pendant l'analyse (ou qui chute), puis fixe sa propre **cible, son stop, son trailing et sa durée** pour cette position ;
 6. **revend automatiquement** : TP1 puis stop remonté au prix d'entrée, cible, trailing, sortie si l'élan retombe, durée max (prolongée si le token reste fort), et **sortie d’urgence anti-rug** (liquidité retirée, chute brutale, pression vendeuse).
 
@@ -89,11 +89,25 @@ Sur Mac : double-clique `RugSniper-PC.command` (clic droit → Ouvrir la premiè
 
 **Ce que la version PC ajoute**
 - **Analyse massive** : jusqu’à 1 200 tokens suivis en même temps (multi-chaînes), 180 ré-analysés toutes les 2 s, 220 affichés sur la carte de liquidité (réglable). Le moteur est le même que sur mobile : cerveau adaptatif, qualité, timing et garde-fous.
-- **Flux pump.fun en direct** (PumpPortal) : chaque nouveau token et chaque migration est capté à la seconde et analysé dès qu’il a 1 minute.
+- **Flux pump.fun en direct** (PumpPortal) : chaque nouveau token et chaque migration est capté à la seconde et analysé dès sa création, trade par trade (voir « pump.fun en temps réel »).
 - **Actualité & narratives** : Cointelegraph, CoinDesk, Decrypt, Google News, Reddit (r/solana, r/memecoins…) et les tendances CoinGecko sont lus toutes les 5 min. 16 thèmes (IA, politique, chiens, chats, fêtes…) reçoivent une « chaleur » de 0 à 100. Un token qui colle à un thème chaud gagne jusqu’à +15 points de score. L’anti-rug reste obligatoire.
 - **Tableau de bord** : portefeuille, SOL/USD live, tracker IA (meilleur multiplicateur, série gagnante, confiance, latence), réseau neuronal / carte de liquidité (chaque point est un token analysé), courbe de capital, flux d’ordres, distribution des scores, narratives, actualité, positions et journal.
 
 Le serveur n’écoute que sur ton PC (127.0.0.1). Aucune autre machine ni aucun site web ne peut le piloter. Le wallet est chiffré dans `rugsniper/data/`. Garde ce dossier pour toi et sauvegarde ta clé privée.
+
+## pump.fun en temps réel (achat et vente réactifs)
+
+Le bot suit les memecoins pump.fun **trade par trade** (WebSocket PumpPortal), sans attendre DexScreener :
+
+- **Dès la création** : chaque nouveau token est suivi pendant ses 20 premières minutes (réglable), jusqu’à 300 à la fois. Prix de la courbe, achats/ventes, volume, nombre d’acheteurs et part de la courbe remplie sont calculés en direct.
+- **Entrée réactive** : une rafale d’achats (3 en 10 s) déclenche l’analyse du token tout de suite, sans attendre le cycle suivant. Les tokens suivis en direct sont revus toutes les 3 s, sans coût réseau.
+- **Sortie instantanée** : une position pump.fun est réévaluée **à chaque trade** (stop, cibles, trailing, rug), au plus toutes les 150 ms, au lieu d’une fois par seconde.
+- **Créateur qui vend** : au-delà de 10 % de ses tokens vendus, plus aucun achat ; au-delà de 20 %, la position est vendue à 100 % immédiatement.
+- **Exécution réelle** : les tokens pump.fun (courbe ou PumpSwap) sont achetés et vendus via l’API locale de PumpPortal. PumpPortal construit la transaction, le bot la signe sur ton appareil (la clé ne sort jamais) et l’envoie au RPC. Si PumpPortal ne répond pas, Jupiter prend le relais ; si l’ordre est déjà parti, jamais de second ordre.
+- **Coût** : PumpPortal prend une petite commission sur chaque trade de son API locale (autour de 0,5 %, à vérifier sur pumpportal.fun), en plus des frais Solana. Le réglage « Réel : trader via pump.fun » la coupe (Jupiter seulement).
+- Si le flux est coupé, le bot repasse automatiquement sur DexScreener.
+
+Réglages : groupe **pump.fun en temps réel**.
 
 ## Le meilleur token, avec une mise adaptée à ton capital
 

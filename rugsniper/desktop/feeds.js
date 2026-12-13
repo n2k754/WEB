@@ -41,8 +41,8 @@ export class Feeds {
     this.newsTimer = setInterval(() => this.refreshNews(), 5 * 60000);
   }
 
-  /** Tokens pump.fun à transmettre au moteur (après ~60 s, le temps que DexScreener les indexe). */
-  extraTokens(minAgeMs = 60000) { return this.pump.extraTokens(minAgeMs); }
+  /** Tokens pump.fun à transmettre au moteur : dès leur création (le moteur les analyse avec le flux trade par trade). */
+  extraTokens(minAgeMs = 0) { return this.pump.extraTokens(minAgeMs); }
 
   // ------------------------------------------------------------------ actualité & narratives
   async refreshNews() {

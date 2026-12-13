@@ -68,7 +68,7 @@ function buildEngine() {
   engine?.dispose();
   engine = new Engine({
     settings, signer: currentSigner(),
-    hooks: { extraTokens: () => (settings.pumpLive !== false ? pump.extraTokens() : new Map()) },
+    hooks: { extraTokens: () => (settings.pumpLive !== false ? pump.extraTokens() : new Map()), pump }, // pump : prix trade par trade, sorties instantanées
     onUpdate: render,
     onLog: addLog,
     onAlert: (kind, title, body) => {
@@ -135,7 +135,7 @@ function render() {
   // Ce que le capital permet : nombre de positions et mise minimale pour que les frais restent raisonnables.
   const slots = engine.maxSlots();
   $('#status').textContent += ` · ${slots} place${slots > 1 ? 's' : ''} pour ce capital (mise min. rentable ${minStakeSol(settings).toFixed(3)} SOL)`;
-  if (settings.pumpLive !== false && pump.status.state !== 'off') $('#status').textContent += ` · pump.fun ${pump.status.state === 'connecté' ? `${pump.status.perMin}/min` : pump.status.state}`;
+  if (settings.pumpLive !== false && pump.status.state !== 'off') $('#status').textContent += ` · pump.fun ${pump.status.state === 'connecté' ? `${pump.status.perMin}/min · ${pump.status.tracked} en direct` : pump.status.state}`;
   $('#status').textContent += ` · v${__APP_VERSION__}`;
 
   renderStrip($('#strip'), logs, logFilter);
@@ -179,7 +179,7 @@ function renderLive() {
   $('#positions').innerHTML = open.length ? open.map(p => `
     <div class="item tap" data-pos="${esc(p.id)}">
       <div class="row between"><span class="t">${esc(p.sym)} <span class="muted small mono">${esc(p.dexId)} · ${esc(chainLabel(p.chain || 'solana'))}</span></span>
-        <span class="${(p.pnlPct || 0) >= 0 ? 'pos' : 'neg'}"><b>${signed(p.pnlPct || 0, 1)}%</b> <span class="small mono">${signed((p.valueSol ?? p.solIn) - p.solIn, 4)}</span></span></div>
+        <span class="${(p.pnlPct || 0) >= 0 ? 'pos' : 'neg'}"><b>${signed(p.pnlPct || 0, 1)}%</b>${p.priceSrc === 'tape' ? ' ⚡' : ''} <span class="small mono">${signed((p.valueSol ?? p.solIn) - p.solIn, 4)}</span></span></div>
       <div class="small muted">Mise ${sol(p.solIn, 3)} · Valeur ${sol(p.valueSol ?? p.solIn, 4)} · depuis ${ago(Date.now() - p.openedAt)}${p.tp1Done ? ' · TP1 ✓' : ''}</div>
       <div class="small muted">${p.plan ? `Le bot vise +${p.plan.tp2Pct}% · stop −${p.plan.stopPct}% · ` : ''}Touche pour le graphique</div>
     </div>`).join('') : '<p class="muted small">Aucune position.</p>';

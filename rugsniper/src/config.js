@@ -79,6 +79,12 @@ export const DEFAULTS = {
   watchMax: 500,              // tokens suivis en même temps
   scanBatch: 210,             // tokens ré-analysés à chaque cycle (7 requêtes DexScreener)
   pumpLive: true,             // flux pump.fun en direct : chaque nouveau token est capté à la seconde
+  pumpTape: true,             // prix pump.fun trade par trade : analyse dès la création, sortie à chaque trade
+  pumpFastEntry: true,        // rafale d'achats sur un token suivi → analysé tout de suite (sans attendre le cycle)
+  pumpDevSellExit: true,      // le créateur vend → vente immédiate de 100 % (et plus aucun achat de ce token)
+  pumpTrade: true,            // réel : achat/vente des tokens pump.fun directement via PumpPortal (Jupiter en secours)
+  pumpTrackMin: 20,           // minutes de suivi trade par trade de chaque nouveau token
+  pumpTrackMax: 300,          // tokens suivis trade par trade en même temps
 
   // --- Mission & Bitcoin multi-marchés ---
   btcMarkets: true,           // veille Bitcoin sur 50+ marchés (plateformes + DEX) et écarts de prix
@@ -200,6 +206,14 @@ export const FIELDS = [
     ['watchMax', 'Tokens suivis en même temps', 'num'],
     ['scanBatch', 'Tokens ré-analysés par cycle', 'num'],
     ['pumpLive', 'Flux pump.fun en direct', 'bool'],
+  ]],
+  ['pump.fun en temps réel', [
+    ['pumpTape', 'Prix pump.fun trade par trade (entrée et sortie instantanées)', 'bool'],
+    ['pumpFastEntry', 'Analyse immédiate sur rafale d’achats', 'bool'],
+    ['pumpDevSellExit', 'Vente immédiate si le créateur vend', 'bool'],
+    ['pumpTrade', 'Réel : trader via pump.fun (PumpPortal), Jupiter en secours', 'bool'],
+    ['pumpTrackMin', 'Suivi trade par trade de chaque token (min)', 'num'],
+    ['pumpTrackMax', 'Tokens suivis trade par trade', 'num'],
   ]],
   ['Analyse technique (façon TradingView)', [
     ['useTA', 'Analyse technique avant chaque achat (EMA, VWAP, RSI, MACD, volume)', 'bool'],

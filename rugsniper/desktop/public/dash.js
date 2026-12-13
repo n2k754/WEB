@@ -213,7 +213,7 @@ $('#netCanvas').addEventListener('click', () => { if (net.hover) { sel = net.hov
 function chips() {
   const f = S.feeds || {}, out = [];
   const pump = f.pump || {};
-  out.push([`pump.fun ${pump.state === 'connecté' ? `${pump.perMin}/min` : pump.state || 'off'}`, pump.state === 'connecté' ? 'ok' : S.settings.pumpLive ? 'ko' : '']);
+  out.push([`pump.fun ${pump.state === 'connecté' ? `${pump.perMin}/min · ${pump.tracked || 0} suivis en direct` : pump.state || 'off'}`, pump.state === 'connecté' ? 'ok' : S.settings.pumpLive ? 'ko' : '']);
   const nw = Object.values(f.news || {}); const nok = nw.filter(x => x.ok).length;
   out.push([`actu ${nok}/${nw.length || '…'}`, !nw.length ? '' : nok ? 'ok' : 'ko']);
   const rd = Object.values(f.reddit || {}); const rok = rd.filter(x => x.ok).length;
@@ -286,7 +286,7 @@ function render() {
     : '<small class="muted">Aucune actualité reçue (connexion aux flux RSS en cours ou bloquée).</small>';
   // positions
   $('#positions').html = S.positions.length ? S.positions.map(p => `<div class="it"><a class="t" href="${link(p.url)}" target="_blank" rel="noopener" style="color:inherit">${esc(p.sym)}</a>
-    <div><b class="${p.pnlPct >= 0 ? 'pos' : 'neg'}">${p.pnlPct == null ? '…' : sgn(p.pnlPct, 1) + '%'}</b> <small>${fmt(p.solIn, 3)} SOL · ${ago(p.openedAt)}${p.tp1Done ? ' · TP1 ✓' : ''}</small></div>
+    <div><b class="${p.pnlPct >= 0 ? 'pos' : 'neg'}">${p.pnlPct == null ? '…' : sgn(p.pnlPct, 1) + '%'}</b> <small>${fmt(p.solIn, 3)} SOL · ${ago(p.openedAt)}${p.tp1Done ? ' · TP1 ✓' : ''}${p.priceSrc === 'tape' ? ' · ⚡ direct' : ''}</small></div>
     <button class="btn danger" data-sell="${esc(p.id)}">Vendre</button></div>`).join('')
     : `<small class="muted">Aucune position. ${S.running ? 'Le bot achète seul dès qu’un token passe le score et l’anti-rug.' : 'Démarre le bot pour qu’il trade seul.'}</small>`;
   renderTA();
