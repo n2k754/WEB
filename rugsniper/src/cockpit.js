@@ -1,7 +1,8 @@
 // Tableau de bord « cockpit » néon : streak, carte de liquidité multi-chaînes (bulles), courbe d'equity,
 // order flow, analytics et log d'exécution. Tout est calculé à partir de l'état du moteur.
 import { solUsd } from './dex.js';
-import { chainLabel } from './config.js';
+import { chainLabel, CHAINS } from './config.js';
+import { chainWeight, chainPaused } from './brain.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -18,6 +19,11 @@ export const COCKPIT_HTML = `
       <div class="nodes"><span class="mono tiny muted">NODES</span><b id="ck-nodes">0</b></div>
     </div>
     <div class="bars" id="ck-bars"></div>
+  </section>
+
+  <section class="panel">
+    <div class="plabel mono"><span>AI BRAIN · DÉCISIONS</span><span class="pchip" id="ck-regime">—</span></div>
+    <div id="ck-brain"></div>
   </section>
 
   <section class="panel">
@@ -243,6 +249,27 @@ export function updateCockpit(engine, settings) {
   if (hs) hs.innerHTML = `<div><span class="mono tiny muted">TRADES</span><b>${trades.length}</b></div><div><span class="mono tiny muted">WIN</span><b>${trades.length ? Math.round(winRate * 100) + '%' : '—'}</b></div><div><span class="mono tiny muted">SHARPE</span><b>${trades.length ? sharpe.toFixed(2) : '—'}</b></div>`;
   const hl = document.getElementById('heroLabel');
   if (hl) hl.innerHTML = `BOT_001 // ${engine.running ? 'ACTIVE' : 'STANDBY'} <span class="pchip ${engine.running ? 'ok' : ''}">${live ? 'LIVE' : 'SIM'}</span>`;
+
+  // cerveau : régime de marché, série en cours, poids de capital par blockchain
+  const ctx = engine.brainCtx();
+  const regEl = $('ck-regime');
+  if (settings.brainOn === false) { regEl.textContent = 'DÉSACTIVÉ'; regEl.className = 'pchip'; $('ck-brain').innerHTML = '<div class="empty mono">ACTIVE « LE BOT S’ADAPTE » DANS LES RÉGLAGES</div>'; }
+  else {
+    const rg = ctx.regime;
+    regEl.textContent = `MARCHÉ ${rg.name.toUpperCase()}${rg.breadth != null ? ' · ' + Math.round(rg.breadth * 100) + '%' : ''}`;
+    regEl.className = 'pchip' + (rg.name === 'chaud' ? ' ok' : rg.name === 'froid' ? ' cold' : '');
+    const counts = {};
+    for (const p of engine.positions) counts[p.chain || 'solana'] = (counts[p.chain || 'solana'] || 0) + 1;
+    const rows = CHAINS.filter(c => settings[`chain_${c.id}`] !== false).map(c => {
+      const st = ctx.chains[c.id];
+      const w = chainWeight(st);
+      const paused = chainPaused(st, ctx.now);
+      const color = paused ? PINK : w >= 1 ? GREEN : GOLD;
+      const info = st ? `${st.n}T · ${Math.round(st.winRate * 100)}% · ${st.avg >= 0 ? '+' : ''}${st.avg.toFixed(0)}%` : 'NOUVELLE';
+      return `<div class="bar br"><span class="mono tiny">${esc(c.label)}${counts[c.id] ? ` <b>${counts[c.id]}</b>` : ''}</span><div class="track"><i style="width:${clamp(w / 1.6 * 100, 8, 100).toFixed(0)}%;background:${color}"></i></div><b class="mono tiny">${paused ? 'PAUSE' : '×' + w.toFixed(2)}</b></div><div class="brsub mono tiny muted">${info}</div>`;
+    }).join('');
+    $('ck-brain').innerHTML = (ctx.streak.note ? `<div class="mono tiny brnote">${esc(ctx.streak.note)}</div>` : '') + rows;
+  }
 
   // carte de liquidité
   map.nodes = buildNodes(engine);

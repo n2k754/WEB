@@ -247,3 +247,8 @@ main { overflow-x: clip; }
 @keyframes fup { 0% { text-shadow: 0 0 22px #34d399; color: #6ee7b7; } 100% { text-shadow: none; } }
 @keyframes fdn { 0% { text-shadow: 0 0 22px #ff4d6d; color: #ff8fa3; } 100% { text-shadow: none; } }
 #balSub, #pnlSub { margin-top: 2px; }
+
+.pchip.cold { color: #7dd3fc; background: rgba(56, 189, 248, .15); border-color: rgba(56, 189, 248, .45); }
+.bar.br { grid-template-columns: 96px 1fr 52px; margin-top: 6px; }
+.brsub { margin: 1px 0 0 0; padding-left: 0; opacity: .8; }
+.brnote { color: #facc15; margin-bottom: 6px; }

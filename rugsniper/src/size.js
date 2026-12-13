@@ -7,7 +7,7 @@ export const MIN_TRADE_SOL = 0.01;
 /**
  * @returns {{ sol: number, why: string[] }}  sol = 0 si rien d'acceptable n'est possible (fonds insuffisants).
  */
-export function sizeTrade({ plan, m, pair, solUsd, avail, equity, s }) {
+export function sizeTrade({ plan, m, pair, solUsd, avail, equity, s, mult: extra = 1 }) {
   const base = Number(s.tradeSol) || 0.05;
   const why = [];
 
@@ -20,6 +20,9 @@ export function sizeTrade({ plan, m, pair, solUsd, avail, equity, s }) {
 
   // 2. Risque constant : plus le stop est large, plus la mise est petite
   if (plan) mult *= clamp(25 / plan.stopPct, 0.6, 1.3);
+
+  // 2b. Ajustement du « cerveau » : marché, série de résultats, performance de la chaîne
+  if (extra !== 1) { mult *= extra; why.push(`cerveau ×${extra.toFixed(2)}`); }
 
   let size = base * mult;
 

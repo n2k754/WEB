@@ -18,7 +18,7 @@ export const chainLabel = id => CHAINS.find(c => c.id === id)?.label || id;
 
 export const DEFAULTS = {
   // --- Mode ---
-  settingsVersion: 5,
+  settingsVersion: 6,
   autoStart: true,            // le bot démarre tout seul à l'ouverture de l'app
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
   signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
@@ -74,6 +74,10 @@ export const DEFAULTS = {
   rugcheckMaxScore: 50,       // score de risque normalisé max (0 = sûr, 100 = très risqué)
   rugcheckRejectCritical: true, // rejeter si risque critique (freeze, mint, LP non verrouillée, holders…)
   rugcheckRequired: false,    // rejeter si RugCheck ne répond pas
+
+  // --- Décisions intelligentes ---
+  brainOn: true,              // le bot s'adapte : performance par chaîne, régime de marché, série de pertes/gains
+  maxPerChainPct: 60,         // diversification : max X % des positions sur une même blockchain
 
   // --- Le bot décide des prix ---
   autoPrice: true,            // cible, stop, trailing et durée calculés par le bot pour chaque token (selon le gain possible)
@@ -173,6 +177,10 @@ export const FIELDS = [
     ['rugcheckMaxScore', 'Score de risque max (0-100)', 'num'],
     ['rugcheckRejectCritical', 'Rejeter les risques critiques', 'bool'],
     ['rugcheckRequired', 'Rejeter si RugCheck ne répond pas', 'bool'],
+  ]],
+  ['Décisions intelligentes', [
+    ['brainOn', 'Le bot s’adapte (marché, résultats, chaque blockchain)', 'bool'],
+    ['maxPerChainPct', 'Max de positions sur une même chaîne (%)', 'num'],
   ]],
   ['Le bot décide des prix', [
     ['autoPrice', 'Le bot fixe lui-même cible / stop / trailing selon le gain possible', 'bool'],

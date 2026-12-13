@@ -31,6 +31,7 @@ L’idée « sniper les rugs » : entrer tôt sur les tokens qui ont du flux ach
 - Une source anti-rug indisponible ne bloque plus le token définitivement : il est réessayé plus tard.
 - Bandeau « Nouvelle version disponible » **uniquement** quand une version plus récente est réellement servie (version, page et code vérifiés) ; jamais pour une ancienne copie en cache.
 - **Multi-blockchains** : le bot analyse en même temps Solana, Base, BNB Chain, Ethereum, Arbitrum, Polygon, Avalanche et Optimism (Réglages → *Blockchains analysées*). Anti-rug EVM via GoPlus (honeypot, taxes, code fermé, propriétaire caché…). **Le trading réel reste limité à Solana** ; les autres chaînes se tradent en simulation.
+- **Décisions intelligentes** (`src/brain.js`, désactivable dans Réglages) : le bot apprend de ses propres trades. Poids de capital par blockchain selon sa performance (pause de 45 min d'une chaîne qui perd nettement), qualité de chaque source de découverte, régime de marché (largeur du radar : marché froid = seuil +8 et mises ×0.7), série de pertes/gains (mises ×0.6/×0.4 après 3/5 pertes), diversification (max 60 % des positions sur une chaîne, pas de clone du même symbole). Tout est visible dans le panneau *AI BRAIN* et dans le log d'achat (🧠).
 - **Plusieurs positions en parallèle** (8 par défaut) : analyses, achats et ventes partent en même temps, avec réservation du solde pour ne jamais dépasser le maximum.
 - **Dashboard néon** (inspiré d'une vidéo) : streak, carte de liquidité en bulles, courbe d'equity, order flow, analytics, log d'exécution.
 - **Mode sniper** : scan toutes les 4 s, tokens de 0 à 30 min, re-analyse toutes les 8 s pour les tokens de moins de 10 min, priorité aux plus frais.
@@ -99,6 +100,8 @@ npm run build     # génère ../docs (servi par GitHub Pages)
 | `src/trader.js` | RPC Solana, Jupiter, trader réel / simulé |
 | `src/engine.js` | boucle scan → achat → suivi → vente (parallèle, multi-chaînes) |
 | `src/evm.js` | anti-rug des chaînes EVM (GoPlus) |
+| `src/brain.js` | cerveau : poids par chaîne, régime de marché, séries, diversification |
+| `src/size.js` | mise variable décidée par le bot |
 | `src/plan.js` | cible / stop / trailing décidés par le bot |
 | `src/cockpit.js` | panneaux du dashboard |
 | `src/wallet.js` | wallet chiffré par PIN |

@@ -1,5 +1,6 @@
 // Moteur du bot : découverte → analyse → achat → suivi → vente (TP / SL / trailing / anti-rug).
-import { discoverTokens, fetchPairs, priceInSol, solUsd, configureChains, rememberChain } from './dex.js';
+import { discoverTokens, fetchPairs, priceInSol, solUsd, configureChains, rememberChain, chainOf, enabledChains } from './dex.js';
+import { brainContext, decide } from './brain.js';
 import { evmSafetyCheck } from './evm.js';
 import { marketCheck, safetyCheck, exitDecision } from './risk.js';
 import { planTrade } from './plan.js';
@@ -43,6 +44,7 @@ export class Engine {
     this.running = false;
     this.busy = new Set();
     this.analyzing = new Set();  // tokens en cours d'analyse (plusieurs en parallèle)
+    this.analyzingKeys = new Map(); // mint -> { chain, key } pour la diversification pendant l'analyse
     this.opening = new Set();    // tokens validés, achat en cours
     this.reservedSol = 0;        // SOL engagés par les achats en cours (évite de dépasser le solde)
     this.skippedLive = new Set();
@@ -152,6 +154,27 @@ export class Engine {
     this.onUpdate();
   }
 
+  // ------------------------------------------------------------------ cerveau
+  brainCtx() {
+    return brainContext({ trades: this.state.trades.filter(x => x.mode === this.s.mode), radar: this.radar, minScore: this.s.minScore });
+  }
+
+  /** Répartition courante des positions (ouvertes + en cours d'entrée) par blockchain, pour la diversification. */
+  liveBrain() {
+    const chainCounts = {};
+    const openSyms = new Set();
+    for (const p of this.positions) {
+      const c = p.chain || 'solana';
+      chainCounts[c] = (chainCounts[c] || 0) + 1;
+      openSyms.add(`${c}:${String(p.sym).toLowerCase()}`);
+    }
+    for (const { chain, key } of this.analyzingKeys.values()) { chainCounts[chain] = (chainCounts[chain] || 0) + 1; openSyms.add(key); }
+    const s = this.s;
+    const multi = s.mode !== 'live' && enabledChains().length > 1; // réel = Solana seulement : pas de plafond par chaîne
+    const maxPerChain = multi ? Math.max(2, Math.ceil(s.maxPositions * (Number(s.maxPerChainPct) || 60) / 100)) : 0;
+    return { chainCounts, openSyms, maxPerChain };
+  }
+
   // ------------------------------------------------------------------ scan / entrée
   async scan() {
     const s = this.s;
@@ -174,6 +197,7 @@ export class Engine {
     const [pairs, sol] = await Promise.all([fetchPairs(due), solUsd()]);
     this.lastScan.ms = Date.now() - t0; // découverte + prix : durée totale d'un cycle d'analyse
     const candidates = [];
+    const brain = s.brainOn !== false ? this.brainCtx() : null;
     let passed = 0;
     for (const mint of due) {
       const pair = pairs.get(mint);
@@ -184,8 +208,15 @@ export class Engine {
       this.pushRadar({ mint, pair, src: w.src, ...m, stage: live ? 'simulation seulement' : m.pass ? 'candidat' : 'filtré' });
       if (m.pass) passed++;
       if (live) { w.nextCheck = now + 60_000; continue; }
-      if (m.pass && m.score >= s.minScore) candidates.push({ mint, pair, m });
-      else w.nextCheck = now + (m.ageMin <= 10 ? 8_000 : 20_000); // sniper : les tokens très jeunes sont revus plus souvent
+      const retryIn = m.ageMin <= 10 ? 8_000 : 20_000; // sniper : les tokens très jeunes sont revus plus souvent
+      if (!m.pass) { w.nextCheck = now + retryIn; continue; }
+      if (brain) {
+        const d = decide({ pair, m, src: w.src }, brain, this.liveBrain());
+        if (d.skip) { this.pushRadar({ mint, pair, src: w.src, ...m, fails: [...m.fails, d.skip], stage: 'cerveau ✗' }); w.nextCheck = now + 15_000; continue; }
+        if (!d.pass) { w.nextCheck = now + retryIn; continue; }
+        candidates.push({ mint, pair, m, brain: d, src: w.src });
+      } else if (m.score >= s.minScore) candidates.push({ mint, pair, m, src: w.src });
+      else w.nextCheck = now + retryIn;
     }
 
     this.log(`Scan : ${tokens.size} tokens découverts sur ${this.lastScan.chains} chaîne${this.lastScan.chains > 1 ? 's' : ''}, ${due.length} analysés, ${passed} passent les filtres, ${candidates.length} candidat${candidates.length > 1 ? 's' : ''}`, 'info', 'dex');
@@ -198,14 +229,20 @@ export class Engine {
       const room = s.maxPositions - this.positions.length - this.opening.size;
       if (room <= 0 || this.analyzing.size >= room + 3) break; // quelques analyses d'avance : certaines seront rejetées
       if (this.positions.some(p => p.mint === c.mint) || this.analyzing.has(c.mint) || this.opening.has(c.mint)) continue;
+      if (brain) { // plusieurs entrées partent en parallèle : on revérifie la diversification avec l'état du moment
+        const d = decide(c, brain, this.liveBrain());
+        if (d.skip) { this.pushRadar({ mint: c.mint, pair: c.pair, src: c.src, ...c.m, fails: [...c.m.fails, d.skip], stage: 'cerveau ✗' }); continue; }
+        c.brain = d;
+      }
       this.analyzing.add(c.mint);
+      this.analyzingKeys.set(c.mint, { chain: c.pair.chainId || 'solana', key: `${c.pair.chainId || 'solana'}:${String(c.pair.baseToken.symbol).toLowerCase()}` });
       this.tryEnter(c, sol)
         .catch(e => this.log(`Analyse ${c.pair.baseToken.symbol} : ${e.message}`, 'err'))
-        .finally(() => { this.analyzing.delete(c.mint); this.onUpdate(); });
+        .finally(() => { this.analyzing.delete(c.mint); this.analyzingKeys.delete(c.mint); this.onUpdate(); });
     }
   }
 
-  async tryEnter({ mint, pair, m }, solUsdPrice) {
+  async tryEnter({ mint, pair, m, brain, src }, solUsdPrice) {
     const s = this.s;
     const sym = pair.baseToken.symbol;
     // Le bot décide du prix : gain possible vs risque (calcul local, avant les appels réseau anti-rug).
@@ -248,7 +285,7 @@ export class Engine {
     // Le bot décide de la mise : conviction, gain/risque, liquidité, capital disponible.
     const avail = bal - s.reserveSol - this.reservedSol;
     const sizing = s.sizeAuto !== false
-      ? sizeTrade({ plan, m, pair: buyPair, solUsd: solUsdPrice, avail, equity: (this.equityNow() ?? bal) , s })
+      ? sizeTrade({ plan, m, pair: buyPair, solUsd: solUsdPrice, avail, equity: (this.equityNow() ?? bal), s, mult: brain?.sizeMult ?? 1 })
       : { sol: avail >= s.tradeSol ? s.tradeSol : 0, why: [] };
     const size = sizing.sol;
     if (!(size > 0)) {
@@ -259,8 +296,8 @@ export class Engine {
     this.opening.add(mint);
     this.reservedSol += size;
     try {
-      this.log(`→ Snipe ${sym} (${pair.chainId || 'solana'}) ${size} SOL [${sizing.why.join(' · ')}] score ${m.score}${plan ? ` · ${plan.why} · cible +${plan.tp2Pct}% / stop −${plan.stopPct}%` : ''} · anti-rug ${sc.sources.join('+') || '—'} (${[...m.reasons, ...sc.reasons].join(' · ')})`, 'ok');
-      await this.openPosition(buyPair, buyPrice, sc.decimals, size, plan);
+      this.log(`→ Snipe ${sym} (${pair.chainId || 'solana'}) ${size} SOL [${sizing.why.join(' · ')}] score ${m.score}${brain?.notes?.length ? ` · 🧠 ${brain.notes.join(' · ')}` : ''}${plan ? ` · ${plan.why} · cible +${plan.tp2Pct}% / stop −${plan.stopPct}%` : ''} · anti-rug ${sc.sources.join('+') || '—'} (${[...m.reasons, ...sc.reasons].join(' · ')})`, 'ok');
+      await this.openPosition(buyPair, buyPrice, sc.decimals, size, plan, { score: m.score, src: src ?? this.watch.get(mint)?.src });
     } finally {
       this.opening.delete(mint);
       this.reservedSol = Math.max(0, this.reservedSol - size);
@@ -288,7 +325,7 @@ export class Engine {
     return 6; // pump.fun et la plupart des memecoins Solana
   }
 
-  async openPosition(pair, price, decimals, sol = this.s.tradeSol, plan = null) {
+  async openPosition(pair, price, decimals, sol = this.s.tradeSol, plan = null, meta = {}) {
     const s = this.s;
     const mint = pair.baseToken.address;
     const sym = pair.baseToken.symbol;
@@ -305,7 +342,7 @@ export class Engine {
         name: pair.baseToken.name, url: pair.url, pairAddress: pair.pairAddress, dexId: pair.dexId,
         decimals, units, solIn: sol, solOut: 0, entryPrice, peakPrice: entryPrice,
         lastPrice: price, entryLiq: pair.liquidity?.usd || null, openedAt: Date.now(), tp1Done: false,
-        buySig: r.sig, sells: [], plan,
+        buySig: r.sig, sells: [], plan, score: meta.score ?? null, src: meta.src ?? null,
       };
       this.state.positions.push(pos);
       this.blacklist.add(mint); this.watch.delete(mint);
