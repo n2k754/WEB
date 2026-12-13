@@ -1,0 +1,5 @@
+*.log
+*.log.*
+xau_fvg_ea_state.json
+xau_fvg_ea_state.json.tmp
+__pycache__/
