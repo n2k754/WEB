@@ -15,7 +15,7 @@ installStorage(join(DATA, 'storage.json'));
 // Imports après le stockage : le moteur partagé lit localStorage.
 const { loadSettings, saveSettings, DEFAULTS, FIELDS } = await import('../src/config.js');
 const { Engine } = await import('../src/engine.js');
-const { keypairSigner, LiveTrader } = await import('../src/trader.js');
+const { keypairSigner, LiveTrader, Rpc } = await import('../src/trader.js');
 const { fetchPairs, solUsd, configureRate } = await import('../src/dex.js');
 configureRate({ geckoGapMs: 2500 }); // IP du PC (pas de 4G partagée) : bougies pour l'analyse technique plus fréquentes
 const { narrativeBoost, THEMES } = await import('../src/narrative.js');
@@ -23,6 +23,7 @@ const { minStakeSol, roundTripCostSol } = await import('../src/costs.js');
 const W = await import('../src/wallet.js');
 const { BtcWatch } = await import('../src/btcmarkets.js');
 const { computeMission } = await import('../src/mission.js');
+const { goLiveCheck } = await import('../src/golive.js');
 const { Feeds } = await import('./feeds.js');
 
 // ------------------------------------------------------------------ réglages PC
@@ -94,6 +95,14 @@ buildEngine();
 const btc = new BtcWatch({ log: m => addLog(m, 'warn') });
 const syncBtc = () => (settings.btcMarkets !== false && !process.env.RUGSNIPER_OFFLINE ? btc.start() : btc.stop());
 let lastSolUsd = null;
+async function liveBalance() {
+  const w = W.storedWallet();
+  if (!w || process.env.RUGSNIPER_OFFLINE) return null;
+  try { return await new Rpc(settings.rpcUrl).solBalance(w.pubkey); } catch { return null; }
+}
+let liveSolCache = null;
+setInterval(() => liveBalance().then(v => { if (v != null) liveSolCache = v; }), 60000);
+const golive = () => goLiveCheck({ trades: engine.state.trades.filter(t => t.mode === 'paper'), s: settings, liveSol: liveSolCache });
 function mission() {
   const ref = engine.missionRef({ solUsd: lastSolUsd, btcUsd: btc.price });
   if (!ref) return null;
@@ -177,6 +186,7 @@ function snapshot() {
     feeds: feeds.status,
     stats: { ...engine.stats, watching: engine.watch.size },
     mission: mission(),
+    golive: golive(),
     btc: settings.btcMarkets === false ? null : { status: btc.status, data: btc.data && { ...btc.data, markets: btc.data.markets.slice(0, 40) }, history: btc.history.slice(-120) },
     capital: { slots: engine.maxSlots(), minStake: minStakeSol(settings), roundTrip: roundTripCostSol(settings), maxFeePct: settings.maxFeePct },
     tracker: tracker(),
@@ -190,9 +200,10 @@ function snapshot() {
 const actions = {
   async start() { if (settings.mode === 'live' && !engine.trader) throw new Error('Déverrouille le wallet pour trader en réel'); await engine.start(); },
   async stop() { engine.stop(); },
-  async mode({ mode }) {
+  async mode({ mode, force }) {
     if (engine.running) throw new Error('Arrête le bot avant de changer de mode');
     if (mode === 'live' && !keypair) throw new Error('Crée, importe ou déverrouille le wallet d’abord');
+    if (mode === 'live' && !force && !golive().ready) throw new Error('Contrôle avant le réel non validé : confirme pour passer outre');
     settings.mode = mode === 'live' ? 'live' : 'paper'; saveSettings(settings); buildEngine();
   },
   async settings({ values }) {

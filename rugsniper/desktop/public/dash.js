@@ -381,7 +381,8 @@ function renderMission() {
     ${row(m.fees.paidSol ? m.fees.covered : null, 'Rembourser ses frais de trading', m.fees.paidSol ? `frais payés ${fmt(m.fees.paidSol, 4)} SOL · gains bruts ${sgn(m.fees.grossSol, 4)} SOL` : 'aucun trade pour l’instant')}
     ${row(m.costs.covered, 'Rembourser ses coûts', m.costs.usd > 0 ? `${usd2(m.costs.usd)} à couvrir · gain net ${m.netUsd == null ? '—' : usd2(m.netUsd)}` : '0 $ : le bot n’utilise ni IA payante ni API payante')}
     ${row(m.fees.paidSol ? m.passive.beats : null, 'Faire mieux que l’investissement passif', `vs garder ses SOL ${pct(m.passive.vsSolPct)} · vs acheter du Bitcoin ${m.passive.vsBtcPct == null ? '(prix BTC en attente)' : pct(m.passive.vsBtcPct)}`)}
-    <div class="ms-goal"><span>OBJECTIF ×${m.goal}</span><div class="bar"><i style="width:${Math.max(1, m.progressPct).toFixed(1)}%"></i></div><b>${fmt(m.multiple, 2)}×</b></div>`;
+    <div class="ms-goal"><span>OBJECTIF ×${m.goal}</span><div class="bar"><i style="width:${Math.max(1, m.progressPct).toFixed(1)}%"></i></div><b>${fmt(m.multiple, 2)}×</b></div>
+    ${S.mode === 'paper' && S.golive ? `<div class="ms-live"><b>CONTRÔLE AVANT LE RÉEL ${S.golive.passed}/${S.golive.total}</b>${S.golive.checks.map(c => `<span class="${c.ok ? 'pos' : 'neg'}">${c.ok ? '✓' : '✗'} ${esc(c.k)} <small class="muted">${esc(c.txt)}</small></span>`).join('')}</div>` : ''}`;
 }
 function renderBtc() {
   const b = S.btc;
@@ -467,8 +468,10 @@ function settingsDialog() {
 $('#btnRun').onclick = () => (S.running ? act('stop', {}, 'Scan arrêté (les positions restent surveillées)') : act('start', {}, 'Bot démarré'));
 $('#modeSeg').onclick = e => {
   const m = e.target.dataset.mode; if (!m || m === S.mode) return;
-  if (m === 'live' && !confirm('Mode RÉEL : le bot achète et vend seul avec les SOL de son wallet. Les memecoins sont extrêmement risqués. Continuer ?')) return;
-  act('mode', { mode: m }, m === 'live' ? 'Mode réel activé' : 'Mode simulation');
+  const g = S.golive;
+  const report = g ? `\n\nContrôle avant le réel : ${g.passed}/${g.total}\n` + g.checks.map(c => `${c.ok ? '✓' : '✗'} ${c.k} : ${c.txt}`).join('\n') : '';
+  if (m === 'live' && !confirm(`Mode RÉEL : le bot achète et vend seul avec les SOL de son wallet. Les memecoins sont extrêmement risqués.${report}${g && !g.ready ? '\n\n⚠ La simulation ne prouve pas encore que la stratégie gagne. Passer en réel quand même ?' : '\n\nContinuer ?'}`)) return;
+  act('mode', { mode: m, force: m === 'live' }, m === 'live' ? 'Mode réel activé' : 'Mode simulation');
 };
 $('#btnWallet').onclick = () => S && walletDialog();
 $('#btnSettings').onclick = () => S && settingsDialog();

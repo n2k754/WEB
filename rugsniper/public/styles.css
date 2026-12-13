@@ -263,3 +263,6 @@ main { overflow-x: clip; }
 .btcm div span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btcm div span:last-child { text-align: right; }
 #ck-mreset { flex: none; }
+
+/* contrôle avant le réel */
+.golive { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font-size: 13px; text-align: left; }

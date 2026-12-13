@@ -13,6 +13,7 @@ import { chainLabel } from './config.js';
 import { PumpFeed } from './pumpfeed.js';
 import { BtcWatch } from './btcmarkets.js';
 import { minStakeSol } from './costs.js';
+import { goLiveCheck } from './golive.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -272,7 +273,11 @@ async function renderWallet() {
   document.querySelectorAll('#signerSeg button').forEach(b => b.classList.toggle('on', b.dataset.signer === settings.signer));
   $('#modeHelp').innerHTML = settings.mode === 'live'
     ? `⚠ <b>Mode réel</b> : le bot trade avec ${settings.signer === 'phantom' ? 'ton compte Phantom' : 'le wallet du bot'}.`
-    : 'Simulation : mêmes données live et mêmes règles, avec un solde fictif. Teste ta stratégie ici avant de passer en réel.';
+    : (() => {
+      const g = goLiveCheck({ trades: engine.state.trades.filter(x => x.mode === 'paper'), s: settings });
+      return 'Simulation : mêmes données live et mêmes règles, avec un solde fictif. Teste ta stratégie ici avant de passer en réel.'
+        + `<br><br><b>Contrôle avant le réel : ${g.passed}/${g.total}</b>${goLiveHtml(g)}`;
+    })();
   $('#signerHelp').innerHTML = settings.signer === 'phantom'
     ? 'Le bot trade directement depuis ton Phantom. <b>Phantom te demande de valider chaque achat et chaque vente</b> : garde l’app ouverte et réponds vite (les rugs vont vite). Fonctionne uniquement dans le navigateur de l’app Phantom.'
     : 'Le bot signe tout seul avec son propre wallet (100 % automatique, le plus rapide). Tu l’alimentes depuis Phantom en 1 validation.';
@@ -451,6 +456,8 @@ async function setSigner(signer) {
   buildEngine(); renderWallet();
 }
 
+const goLiveHtml = g => `<span class="golive">${g.checks.map(c => `<span class="${c.ok ? 'pos' : 'neg'}">${c.ok ? '✓' : '✗'} <b>${esc(c.k)}</b> : ${esc(c.txt)}</span>`).join('')}</span>`;
+
 async function setMode(mode) {
   if (mode === settings.mode) return;
   if (engine.running) { toast('Arrête le bot avant de changer de mode'); return; }
@@ -462,8 +469,11 @@ async function setMode(mode) {
     } else if (!phantomAddr) {
       try { await doConnectPhantom(); } catch (e) { toast(e.message); return; }
     }
-    const ok = await confirmDlg('Passer en trading RÉEL ?',
-      `Le bot achètera automatiquement ${settings.tradeSol} SOL par trade depuis ${settings.signer === 'phantom' ? 'ton Phantom' : 'le wallet du bot'} (max ${settings.maxPositions} positions, coupe-circuit à -${settings.dailyLossLimitSol} SOL/jour). Les memecoins sont extrêmement risqués.`);
+    const addr = settings.signer === 'phantom' ? phantomAddr : W.storedWallet()?.pubkey;
+    const liveSol = addr ? await new Rpc(settings.rpcUrl).solBalance(addr).catch(() => null) : null;
+    const g = goLiveCheck({ trades: engine.state.trades.filter(x => x.mode === 'paper'), s: settings, liveSol });
+    const ok = await confirmDlg(g.ready ? 'Passer en trading RÉEL ?' : `⚠ Contrôle avant le réel : ${g.passed}/${g.total}`,
+      `${goLiveHtml(g)}${g.ready ? '' : '<b>La simulation ne prouve pas encore que la stratégie gagne.</b> Continue en simulation, ou confirme seulement si tu acceptes de perdre cette somme.<br><br>'}Le bot achètera automatiquement ${settings.tradeSol} SOL par trade depuis ${settings.signer === 'phantom' ? 'ton Phantom' : 'le wallet du bot'} (max ${settings.maxPositions} positions, coupe-circuit à -${settings.dailyLossLimitSol} SOL/jour). Les memecoins sont extrêmement risqués.`);
     if (!ok) return;
   }
   settings.mode = mode; saveSettings(settings);

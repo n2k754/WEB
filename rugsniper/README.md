@@ -165,6 +165,22 @@ C'est de la **détection seulement**. Profiter d'un écart demande :
 
 Le bot ne trade donc pas ces écarts : il trade les memecoins. Tu peux masquer ce panneau dans Réglages.
 
+## Contrôle avant le réel
+
+Avant de passer en argent réel, le bot vérifie ce que la simulation prouve vraiment. Le contrôle est affiché dans le panneau Mission, dans l'onglet Wallet et dans la confirmation du mode réel :
+
+1. **Échantillon** : au moins 20 trades simulés terminés.
+2. **Bénéfice net** : positif après tous les frais, y compris ceux de l'achat et le dépôt du compte de token.
+3. **Sans le coup de chance** : encore positif sans le meilleur trade.
+4. **Régularité** : chacun des trois tiers de la période est gagnant. Ça doit marcher à chaque fois, pas une seule fois.
+5. **Pire chute** : le capital simulé n'a jamais perdu plus de 35 %.
+6. **Garde-fous** : perte max par jour ≤ 35 % du capital, mise ≤ 30 %, pause après une série de pertes.
+7. **Capital réel** : il permet au moins une mise rentable malgré les frais.
+
+Si un point est rouge, le bot le dit clairement. Tu peux passer outre, mais en connaissance de cause.
+
+Ces règles viennent de deux fiches « Agentic » d'un pack de notes (Load a Brain) : la revue des risques avant la mise en service d'un agent qui dépense de l'argent, et les tests d'agents. On juge le résultat, et ça doit marcher à chaque série. Le pack lui-même n'est pas inclus : sa licence interdit de le republier.
+
 ## Pourquoi pas directement Phantom ou TradingView ?
 
 - **Phantom** demande une validation manuelle pour *chaque* transaction. Deux choix dans l’onglet Wallet : **« Mon Phantom »** (ouvre RugSniper dans le navigateur intégré de Phantom ; le bot prépare les trades et tu les valides) ou **« Wallet bot »** (100 % automatique, recommandé pour sniper). Tu l’alimentes et tu le vides depuis Phantom, et tu peux **l’importer dans Phantom** (*Ajouter un compte → Importer une clé privée*) pour y voir les trades du bot.

@@ -5,6 +5,7 @@ import { chainLabel, CHAINS } from './config.js';
 import { chainWeight, chainPaused } from './brain.js';
 import { timeMachine } from './simulate.js';
 import { computeMission } from './mission.js';
+import { goLiveCheck } from './golive.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -371,7 +372,7 @@ function renderMission(engine, settings, btc) {
     ${row(m.fees.paidSol ? m.fees.covered : null, 'Rembourser ses frais de trading', m.fees.paidSol ? `frais payés ${m.fees.paidSol.toFixed(4)} SOL · gains bruts ${m.fees.grossSol >= 0 ? '+' : ''}${m.fees.grossSol.toFixed(4)} SOL` : 'aucun trade pour l’instant')}
     ${row(m.costs.covered, 'Rembourser ses coûts', m.costs.usd > 0 ? `${usdFmt(m.costs.usd)} à couvrir · gain net ${usdFmt(m.netUsd)}` : '0 $ : le bot n’utilise ni IA payante ni API payante')}
     ${row(m.fees.paidSol ? m.passive.beats : null, 'Faire mieux que l’investissement passif', `vs garder ses SOL ${sg(m.passive.vsSolPct)} · vs acheter du Bitcoin ${m.passive.vsBtcPct == null ? '(prix BTC en attente)' : sg(m.passive.vsBtcPct)}`)}
-    <div class="bar br"><span class="mono tiny">OBJECTIF ×${m.goal}</span><div class="track"><i style="width:${Math.max(1, m.progressPct).toFixed(1)}%;background:${m.multiple >= 1 ? GREEN : PINK}"></i></div><b class="mono tiny">${m.multiple.toFixed(2)}×</b></div>`);
+    <div class="bar br"><span class="mono tiny">OBJECTIF ×${m.goal}</span><div class="track"><i style="width:${Math.max(1, m.progressPct).toFixed(1)}%;background:${m.multiple >= 1 ? GREEN : PINK}"></i></div><b class="mono tiny">${m.multiple.toFixed(2)}×</b></div>${settings.mode === 'paper' ? goLiveBlock(engine, settings) : ''}`);
 }
 
 function renderBtc(btc, settings) {
@@ -398,4 +399,10 @@ function renderBtc(btc, settings) {
     ${d.gaps.slice(0, 3).map(gap).join('') || '<div class="mono tiny muted">Aucun écart notable</div>'}
     <div class="mono tiny muted" style="margin-top:6px">Détection seulement : profiter d’un écart demande des comptes sur les deux plateformes, et il se referme en quelques secondes. Le bot ne trade pas ces écarts.</div>
     <div class="btcm">${d.markets.slice(0, 10).map(m => `<div class="mono tiny"><span>${esc(m.name)}</span><span>${usdFmt(m.price)}</span><span style="color:${Math.abs(m.devPct) > 0.1 ? GOLD : 'inherit'}">${sg(m.devPct, 2)}</span></div>`).join('')}</div>`;
+}
+
+function goLiveBlock(engine, settings) {
+  const g = goLiveCheck({ trades: engine.state.trades.filter(x => x.mode === 'paper'), s: settings });
+  return `<div class="mono tiny" style="margin:10px 0 2px;color:${g.ready ? GREEN : GOLD}">CONTRÔLE AVANT LE RÉEL ${g.passed}/${g.total}</div>`
+    + g.checks.map(c => `<div class="mono tiny"><span style="color:${c.ok ? GREEN : PINK}">${c.ok ? '✓' : '✗'}</span> ${esc(c.k)} <span class="muted">${esc(c.txt)}</span></div>`).join('');
 }
