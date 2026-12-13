@@ -3,6 +3,7 @@
 import { solUsd } from './dex.js';
 import { chainLabel, CHAINS } from './config.js';
 import { chainWeight, chainPaused } from './brain.js';
+import { timeMachine } from './simulate.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -24,6 +25,16 @@ export const COCKPIT_HTML = `
   <section class="panel">
     <div class="plabel mono"><span>AI BRAIN · DÉCISIONS</span><span class="pchip" id="ck-regime">—</span></div>
     <div id="ck-brain"></div>
+  </section>
+
+  <section class="panel">
+    <div class="plabel mono"><span>RISK GATE · GARDE-FOUS</span><span class="pchip" id="ck-gate">—</span></div>
+    <div id="ck-gateinfo"></div>
+  </section>
+
+  <section class="panel">
+    <div class="plabel mono"><span>TIME MACHINE · 10 000 SESSIONS</span><span class="muted" id="ck-tminfo"></span></div>
+    <div id="ck-tm"></div>
   </section>
 
   <section class="panel">
@@ -271,6 +282,32 @@ export function updateCockpit(engine, settings) {
     const f = engine.funnel || {};
     const fun = f.analysed ? `<div class="brnote mono tiny">ENTONNOIR · ${f.analysed} ANALYSÉS → −${f.filtered} FILTRES → −${f.quality} QUALITÉ → −${f.timing} TIMING → −${f.brain} CERVEAU → <b>${f.bought} ACHETÉS</b></div>` : '';
     $('ck-brain').innerHTML = fun + (ctx.streak.note ? `<div class="mono tiny brnote">${esc(ctx.streak.note)}</div>` : '') + rows;
+  }
+
+  // garde-fous de risque (PASS / BLOCK)
+  const g = engine.gate;
+  const gEl = $('ck-gate');
+  gEl.textContent = g.pass ? 'PASS' : 'BLOCK'; gEl.className = 'pchip' + (g.pass ? ' ok' : ' cold');
+  $('ck-gateinfo').innerHTML = (g.pass ? '' : g.blocks.map(b => `<div class="brnote mono tiny" style="color:${PINK}">⛔ ${esc(b)}</div>`).join('')) +
+    `<div class="brsub mono tiny muted">${g.info.tradesToday}/${settings.maxTradesPerDay} TRADES · SÉRIE DE PERTES ${g.info.streak}/${settings.maxLossStreak} · EXPOSITION ${g.info.exposurePct.toFixed(0)}%/${settings.maxExposurePct}%</div>`;
+
+  // time machine : recalculée seulement quand un trade se termine (10 000 séquences ≈ quelques ms)
+  const closed = engine.state.trades.filter(x => x.mode === settings.mode);
+  const key = closed.length + ':' + Math.round((engine.equityNow() ?? 0) * 1000);
+  if (map.tmKey !== key) {
+    map.tmKey = key;
+    const tm = timeMachine(closed, { equity: engine.equityNow() ?? engine.balance ?? 0 });
+    map.tm = tm;
+    if (!tm.ok) $('ck-tm').innerHTML = `<div class="empty mono">IL FAUT ${tm.need} TRADES FERMÉS (${tm.n}/${tm.need}) POUR SIMULER</div>`;
+    else {
+      const f = v => v.toFixed(3);
+      const pp = v => Math.round(v * 100) + '%';
+      $('ck-tm').innerHTML = `<div class="bar br"><span class="mono tiny">CHANCE DE PROFIT</span><div class="track"><i style="width:${pp(tm.probProfit)};background:${tm.probProfit >= 0.5 ? GREEN : PINK}"></i></div><b class="mono tiny">${pp(tm.probProfit)}</b></div>` +
+        `<div class="brsub mono tiny muted">${tm.horizon} PROCHAINS TRADES · MÉDIANE ${f(tm.median)} SOL · PIRE 5% ${f(tm.p5)} · MEILLEUR 5% ${f(tm.p95)}</div>` +
+        `<div class="brsub mono tiny muted">RISQUE : −30% DE DRAWDOWN ${pp(tm.probDrawdown30)} · CAPITAL DIVISÉ PAR 2 ${pp(tm.probHalved)}</div>` +
+        `<div class="brsub mono tiny muted">SIMULATION BASÉE SUR TES ${tm.n} DERNIERS TRADES — PAS UNE PRÉDICTION</div>`;
+    }
+    $('ck-tminfo').textContent = tm.ok ? `${tm.n} TRADES` : '';
   }
 
   // carte de liquidité

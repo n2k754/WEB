@@ -99,3 +99,23 @@ test('vitesse : la découverte est espacée, l’anti-rug est préparé pendant 
   assert.ok(e.watch.size > 0, 'les tokens suivis restent analysés');
   e.running = false; e.dispose();
 });
+
+test('garde-fou : BLOCK → aucun achat et alerte envoyée, PASS → achats repris', async () => {
+  store.clear();
+  const alerts = [];
+  const e = new Engine({ settings: { ...DEFAULTS, useRugcheck: false, useGecko: false, maxPositions: 8, maxPerChainPct: 100, confirmScans: 0, maxEntriesPerScan: 10, maxTradesPerDay: 1 }, onAlert: (k, t) => alerts.push(k) });
+  e.state.trades.unshift({ mode: 'paper', pnlSol: 0.01, solIn: 0.03, closedAt: Date.now() });
+  e.running = true;
+  await e.scan();
+  assert.equal(e.positions.length, 0);
+  assert.equal(e.gate.pass, false);
+  assert.deepEqual(alerts, ['block']);
+  assert.ok(e.radar.some(r => r.stage === 'garde-fou ⛔'));
+  e.s.maxTradesPerDay = 40;
+  for (const w of e.watch.values()) w.nextCheck = 0;
+  await e.scan();
+  for (let i = 0; i < 100 && e.analyzing.size; i++) await new Promise(r => setTimeout(r, 20));
+  assert.ok(e.positions.length >= 1);
+  assert.deepEqual(alerts, ['block', 'resume']);
+  e.running = false; e.dispose();
+});

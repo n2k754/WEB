@@ -1,6 +1,7 @@
 // Moteur du bot : découverte → analyse → achat → suivi → vente (TP / SL / trailing / anti-rug).
 import { discoverTokens, fetchPairs, priceInSol, solUsd, configureChains, rememberChain, chainOf, enabledChains } from './dex.js';
 import { brainContext, decide, featOf } from './brain.js';
+import { riskGate } from './riskgate.js';
 import { qualityCheck } from './quality.js';
 import { recordSample, timingDecision } from './timing.js';
 import { evmSafetyCheck } from './evm.js';
@@ -28,13 +29,15 @@ export function loadState() {
 }
 
 export class Engine {
-  constructor({ settings, signer, onUpdate, onLog, onTrade }) {
+  constructor({ settings, signer, onUpdate, onLog, onTrade, onAlert }) {
     this.s = settings;
     configureJupiter(settings);
     this.signer = signer; // keypairSigner (bot) ou phantomSigner, null en simulation
     this.onUpdate = onUpdate || (() => {});
     this.onLog = onLog || (() => {});
     this.onTrade = onTrade || (() => {});
+    this.onAlert = onAlert || (() => {});
+    this.gate = { pass: true, blocks: [], info: { tradesToday: 0, streak: 0, exposurePct: 0 } };
     configureChains(settings);
     this.state = loadState();
     for (const p of this.state.positions) rememberChain(p.mint, p.chain);
@@ -256,15 +259,18 @@ export class Engine {
     if (discoveredNow || candidates.length) this.log(`Scan : ${this.discovered ?? tokens.size} tokens découverts sur ${this.lastScan.chains} chaîne${this.lastScan.chains > 1 ? 's' : ''}, ${due.length} analysés, ${passed} passent les filtres, ${candidates.length} candidat${candidates.length > 1 ? 's' : ''}`, 'info', 'dex');
     candidates.sort((a, b) => ((b.brain?.score ?? b.m.score) + (b.m.ageMin <= 5 ? 5 : 0)) - ((a.brain?.score ?? a.m.score) + (a.m.ageMin <= 5 ? 5 : 0))); // les meilleurs d'abord, à égalité le plus frais
     let started = 0;
+    const gate = this.checkGate();
+    if (!gate.pass) for (const c of candidates) this.pushRadar({ mint: c.mint, pair: c.pair, src: c.src, ...c.m, fails: [...c.m.fails, ...gate.blocks], stage: 'garde-fou ⛔' });
     const maxEntries = Math.max(1, Number(s.maxEntriesPerScan) || 2);
 
     // Plusieurs tokens analysés ET achetés en même temps (sans attendre la fin du scan suivant).
     for (const c of candidates) {
       if (!this.running) break;
-      if (-this.state.dayPnl >= s.dailyLossLimitSol) { this.stop('perte max du jour atteinte'); break; }
+      if (-this.state.dayPnl >= s.dailyLossLimitSol) { this.onAlert('dayloss', 'Perte max du jour atteinte', 'Le bot est arrêté'); this.stop('perte max du jour atteinte'); break; }
       const room = s.maxPositions - this.positions.length - this.opening.size;
       if (room <= 0 || this.analyzing.size >= room + 3) break; // quelques analyses d'avance : certaines seront rejetées
       if (this.positions.some(p => p.mint === c.mint) || this.analyzing.has(c.mint) || this.opening.has(c.mint)) continue;
+      if (!gate.pass) break; // PASS/BLOCK : aucune nouvelle entrée tant qu'une limite est dépassée
       if (started >= maxEntries) break; // il choisit les meilleurs du cycle ; les autres seront réévalués au prochain
       if (brain) { // plusieurs entrées partent en parallèle : on revérifie la diversification avec l'état du moment
         const d = decide(c, brain, this.liveBrain());
@@ -278,6 +284,17 @@ export class Engine {
         .catch(e => this.log(`Analyse ${c.pair.baseToken.symbol} : ${e.message}`, 'err'))
         .finally(() => { this.analyzing.delete(c.mint); this.analyzingKeys.delete(c.mint); this.onUpdate(); });
     }
+  }
+
+  /** Garde-fou de risque : PASS/BLOCK avant tout nouvel achat. Prévient (alerte) quand l'état change. */
+  checkGate() {
+    const invested = this.positions.reduce((a, p) => a + (p.solIn - (p.solOut || 0)), 0) + this.reservedSol;
+    const g = riskGate({ trades: this.state.trades.filter(x => x.mode === this.s.mode), investedSol: invested, equity: this.equityNow() ?? this.balance ?? 0, dayPnl: this.state.dayPnl || 0, s: this.s });
+    const was = this.gate.pass;
+    this.gate = g;
+    if (was && !g.pass) { this.log(`⛔ Garde-fou : entrées suspendues — ${g.blocks.join(' · ')}`, 'warn'); this.onAlert('block', 'Garde-fou : achats suspendus', g.blocks.join(' · ')); }
+    else if (!was && g.pass) { this.log('✅ Garde-fou : entrées reprises', 'ok'); this.onAlert('resume', 'Garde-fou : achats repris', ''); }
+    return g;
   }
 
   /** Vérification anti-rug avec cache 90 s : le résultat est partagé entre la pré-vérification et l'achat. */
@@ -478,7 +495,7 @@ export class Engine {
     this.state.trades = this.state.trades.slice(0, 300);
     this.state.positions = this.state.positions.filter(p => p !== pos);
     this.log(`Position ${pos.sym} fermée : ${pos.pnlSol >= 0 ? '+' : ''}${pos.pnlSol.toFixed(4)} SOL (${reason})`, pos.pnlSol >= 0 ? 'ok' : 'warn');
-    if (-this.state.dayPnl >= this.s.dailyLossLimitSol && this.running) this.stop('perte max du jour atteinte');
+    if (-this.state.dayPnl >= this.s.dailyLossLimitSol && this.running) { this.onAlert('dayloss', 'Perte max du jour atteinte', 'Le bot est arrêté'); this.stop('perte max du jour atteinte'); }
   }
 
   async panicSellAll() {

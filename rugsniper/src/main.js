@@ -57,6 +57,13 @@ function buildEngine() {
     settings, signer: currentSigner(),
     onUpdate: render,
     onLog: addLog,
+    onAlert: (kind, title, body) => {
+      toast((kind === 'resume' ? '✅ ' : '⛔ ') + title + (body ? ' — ' + body : ''));
+      navigator.vibrate?.([120, 60, 120]);
+      if (document.hidden && window.Notification?.permission === 'granted') {
+        navigator.serviceWorker?.ready.then(r => r.showNotification('RugSniper', { body: title + (body ? ' — ' + body : ''), icon: 'icons/icon-192.png', tag: 'rs-' + kind }));
+      }
+    },
     onTrade: ({ side, pos, reason }) => {
       const msg = side === 'buy' ? `Achat ${pos.sym} (${settings.tradeSol} SOL)` : `Vente ${pos.sym} : ${reason}`;
       toast((side === 'buy' ? '🟢 ' : '🔴 ') + msg);

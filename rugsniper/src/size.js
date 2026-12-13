@@ -37,6 +37,13 @@ export function sizeTrade({ plan, m, pair, solUsd, avail, equity, s, mult: extra
   const pct = Number(s.maxTradePct) || 25;
   if (equity > 0 && size > (equity * pct) / 100) { size = (equity * pct) / 100; why.push(`max ${pct}% du capital`); }
 
+  // 4b. Budget de risque (inspiré du skill « trader-budget ») : si le stop saute, la perte ne dépasse pas X % du capital
+  const riskPct = Number(s.maxLossTradePct) || 0;
+  if (plan && equity > 0 && riskPct > 0 && plan.stopPct > 0) {
+    const cap = (equity * riskPct / 100) / (plan.stopPct / 100);
+    if (size > cap) { size = cap; why.push(`perte max ${riskPct}% du capital si stop`); }
+  }
+
   // 5. Fonds réellement disponibles
   if (size > avail) { size = avail; why.push('limité par le solde'); }
 
