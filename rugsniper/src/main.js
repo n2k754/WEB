@@ -7,6 +7,9 @@ import { phantomProvider, connectPhantom, openInPhantomLink, tradingViewWidget, 
 import { runConnectScreen, renderStrip, svcChip, status as svcStatus, SERVICES, short } from './connect.js';
 import * as W from './wallet.js';
 import { initMarket } from './market.js';
+import { isNewer } from './version.js';
+import { COCKPIT_HTML, updateCockpit } from './cockpit.js';
+import { chainLabel } from './config.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -54,6 +57,13 @@ function buildEngine() {
     settings, signer: currentSigner(),
     onUpdate: render,
     onLog: addLog,
+    onAlert: (kind, title, body) => {
+      toast((kind === 'resume' ? '✅ ' : '⛔ ') + title + (body ? ' — ' + body : ''));
+      navigator.vibrate?.([120, 60, 120]);
+      if (document.hidden && window.Notification?.permission === 'granted') {
+        navigator.serviceWorker?.ready.then(r => r.showNotification('RugSniper', { body: title + (body ? ' — ' + body : ''), icon: 'icons/icon-192.png', tag: 'rs-' + kind }));
+      }
+    },
     onTrade: ({ side, pos, reason }) => {
       const msg = side === 'buy' ? `Achat ${pos.sym} (${settings.tradeSol} SOL)` : `Vente ${pos.sym} : ${reason}`;
       toast((side === 'buy' ? '🟢 ' : '🔴 ') + msg);
@@ -100,13 +110,6 @@ function render() {
   const live = settings.mode === 'live';
   $('#modeBadge').textContent = live ? (settings.signer === 'phantom' ? 'RÉEL · PHANTOM' : 'RÉEL') : 'SIMULATION';
   $('#modeBadge').classList.toggle('live', live);
-  $('#balLabel').textContent = live ? (settings.signer === 'phantom' ? 'Phantom' : 'wallet bot') : 'simulé';
-  const bal = live ? engine.balance : engine.state.paper.sol;
-  $('#balance').textContent = sol(bal, 3);
-  const pnl = engine.state.dayPnl || 0;
-  $('#dayPnl').textContent = signed(pnl, 3);
-  $('#dayPnl').className = 'big ' + (pnl >= 0 ? 'pos' : 'neg');
-
   const btn = $('#toggleBot');
   btn.textContent = engine.running ? '■ Arrêter le bot' : '▶ Démarrer le bot';
   btn.className = 'btn wide ' + (engine.running ? 'stop' : 'primary');
@@ -117,27 +120,59 @@ function render() {
     : engine.monitoring ? 'Arrêté (pas de nouveaux achats) · positions toujours surveillées' : 'Arrêté';
   $('#status').textContent += ` · v${__APP_VERSION__}`;
 
+  renderStrip($('#strip'), logs, logFilter);
+  renderRadar();
+  renderJournal();
+  renderLive();
+}
+
+// ------------------------------------------------------------------ temps réel (rafraîchi chaque seconde)
+const prevNum = new Map();
+function flash(el, val) {
+  const prev = prevNum.get(el.id);
+  prevNum.set(el.id, val);
+  if (prev == null || Math.abs(val - prev) < 1e-9) return;
+  el.classList.remove('fup', 'fdn');
+  void el.offsetWidth; // relance l'animation
+  el.classList.add(val > prev ? 'fup' : 'fdn');
+}
+const ago = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`; };
+
+function renderLive() {
+  if (!engine) return;
+  const live = settings.mode === 'live';
+  $('#balLabel').textContent = live ? (settings.signer === 'phantom' ? 'Phantom · total' : 'wallet bot · total') : 'simulé · total';
+  const cash = live ? engine.balance : engine.state.paper.sol;
   const open = engine.positions;
+  const invested = open.reduce((a, p) => a + (p.valueSol ?? p.solIn), 0);
+  const total = cash == null ? null : cash + invested; // valeur totale : solde libre + positions au prix du moment
+  $('#balance').textContent = total == null ? '—' : sol(total, 4);
+  if (total != null) flash($('#balance'), total);
+  $('#balSub').textContent = cash == null ? '' : `LIBRE ${cash.toFixed(3)} · EN POSITIONS ${invested.toFixed(3)}`;
+  const latent = engine.unrealizedSol;
+  const pnl = engine.dayPnlLive; // réalisé + latent
+  $('#dayPnl').textContent = signed(pnl, 4);
+  $('#dayPnl').className = 'big ' + (pnl >= 0 ? 'pos' : 'neg');
+  flash($('#dayPnl'), pnl);
+  $('#pnlSub').textContent = `RÉALISÉ ${signed(engine.state.dayPnl || 0, 4)} · LATENT ${signed(latent, 4)}`;
+
   $('#posCount').textContent = open.length ? `(${open.length}/${settings.maxPositions})` : '';
   $('#panic').hidden = !open.length;
   $('#positions').innerHTML = open.length ? open.map(p => `
     <div class="item tap" data-pos="${esc(p.id)}">
-      <div class="row between"><span class="t">${esc(p.sym)} <span class="muted small">${esc(p.dexId)}</span></span>
-        <span class="${(p.pnlPct || 0) >= 0 ? 'pos' : 'neg'}"><b>${signed(p.pnlPct || 0, 1)}%</b></span></div>
-      <div class="small muted">Mise ${sol(p.solIn, 3)} · Valeur ${sol(p.valueSol, 4)} · depuis ${Math.round((Date.now() - p.openedAt) / 60000)} min${p.tp1Done ? ' · TP1 ✓' : ''}</div>
-      <div class="small muted">Touche pour le graphique</div>
+      <div class="row between"><span class="t">${esc(p.sym)} <span class="muted small mono">${esc(p.dexId)} · ${esc(chainLabel(p.chain || 'solana'))}</span></span>
+        <span class="${(p.pnlPct || 0) >= 0 ? 'pos' : 'neg'}"><b>${signed(p.pnlPct || 0, 1)}%</b> <span class="small mono">${signed((p.valueSol ?? p.solIn) - p.solIn, 4)}</span></span></div>
+      <div class="small muted">Mise ${sol(p.solIn, 3)} · Valeur ${sol(p.valueSol ?? p.solIn, 4)} · depuis ${ago(Date.now() - p.openedAt)}${p.tp1Done ? ' · TP1 ✓' : ''}</div>
+      <div class="small muted">${p.plan ? `Le bot vise +${p.plan.tp2Pct}% · stop −${p.plan.stopPct}% · ` : ''}Touche pour le graphique</div>
     </div>`).join('') : '<p class="muted small">Aucune position.</p>';
   document.querySelectorAll('[data-pos]').forEach(el => el.onclick = () => showPosition(el.dataset.pos));
-
-  renderStrip($('#strip'), logs, logFilter);
-  renderRadar();
-  renderJournal();
+  updateCockpit(engine, settings);
 }
 
 function renderLog() {
   renderStrip($('#strip'), logs, logFilter);
   const list = logFilter ? logs.filter(l => l.svc === logFilter) : logs;
-  $('#logTitle').textContent = logFilter ? `Actions ${SERVICES[logFilter].name}` : 'Toutes les actions';
+  $('#logTitle').textContent = logFilter ? `EXECUTION LOG · ${SERVICES[logFilter].name.toUpperCase()}` : 'EXECUTION LOG · LIVE';
   $('#log').innerHTML = list.slice(0, 100).map(l => `<div class="lg ${l.level}">${svcChip(l.svc)}<span class="lt">${time(l.t)}</span><span>${esc(l.msg)}${l.n > 1 ? ` <span class="rep">×${l.n}</span>` : ''}</span></div>`).join('')
     || `<p class="muted small">Aucune action ${logFilter ? SERVICES[logFilter].name : ''} pour l’instant.</p>`;
 }
@@ -152,11 +187,11 @@ function renderRadar() {
     const p = c.pair;
     const col = c.fails.length ? 'var(--red)' : c.score >= settings.minScore ? 'var(--green)' : 'var(--amber)';
     return `<div class="item">
-      <div class="row between"><span class="t">${esc(p.baseToken.symbol)} <span class="muted small">${esc(p.dexId)} · ${esc(c.src || '')}</span></span>
+      <div class="row between"><span class="t">${esc(p.baseToken.symbol)} <span class="muted small mono">${esc(p.dexId)} · ${esc(chainLabel(p.chainId || 'solana'))} · ${esc(c.src || '')}</span></span>
         <span class="score" style="color:${col}">${c.score}</span></div>
       <div class="small muted">${esc(c.stage)} · mcap $${k(c.mcap)} · ${c.liq ? 'liq $' + k(c.liq) : 'courbe pump'} · ${time(c.t)}</div>
       <div class="tags">${c.reasons.map(x => `<span class="tag ok">${esc(x)}</span>`).join('')}${c.fails.map(x => `<span class="tag ko">${esc(x)}</span>`).join('')}</div>
-      <div class="small" style="margin-top:6px"><a href="${esc(p.url)}" target="_blank" rel="noopener">DexScreener ↗</a> · <a href="https://rugcheck.xyz/tokens/${esc(c.mint)}" target="_blank" rel="noopener">RugCheck ↗</a></div>
+      <div class="small" style="margin-top:6px"><a href="${esc(p.url)}" target="_blank" rel="noopener">DexScreener ↗</a>${(p.chainId || 'solana') === 'solana' ? ` · <a href="https://rugcheck.xyz/tokens/${esc(c.mint)}" target="_blank" rel="noopener">RugCheck ↗</a>` : ''}</div>
     </div>`;
   }).join('');
 }
@@ -181,11 +216,11 @@ function showPosition(id) {
   if (!p) return;
   addLog({ t: Date.now(), svc: 'tv', level: 'info', msg: `Graphique ${p.sym} ouvert` });
   alertDlg(`${p.sym} · ${signed(p.pnlPct || 0, 1)}%`, `
-    <iframe class="chart" src="${esc(dexChartEmbed(p.pairAddress))}" title="Graphique ${esc(p.sym)}" loading="lazy"></iframe>
+    <iframe class="chart" src="${esc(dexChartEmbed(p.pairAddress, p.chain || 'solana'))}" title="Graphique ${esc(p.sym)}" loading="lazy"></iframe>
     <p class="small muted">Graphique TradingView fourni par DexScreener · entrée ${p.entryPrice.toExponential(3)} SOL · plus haut ${signed((p.peakPrice / p.entryPrice - 1) * 100, 1)}%</p>
     ${p.sells.map(s => `<div class="small">${time(s.t)} vendu ${s.pct}% → ${sol(s.sol)} (${esc(s.reason)})</div>`).join('')}
     <div class="row"><a class="btn small" href="${esc(p.url)}" target="_blank" rel="noopener">DexScreener ↗</a>
-    <a class="btn small" href="https://rugcheck.xyz/tokens/${esc(p.mint)}" target="_blank" rel="noopener">RugCheck ↗</a></div>`);
+    ${(p.chain || 'solana') === 'solana' ? `<a class="btn small" href="https://rugcheck.xyz/tokens/${esc(p.mint)}" target="_blank" rel="noopener">RugCheck ↗</a>` : ''}</div>`);
 }
 
 let tvMounted = false;
@@ -527,6 +562,7 @@ function startConnect() {
   });
 }
 
+$('#cockpit').innerHTML = COCKPIT_HTML;
 const market = initMarket({
   $, getEngine: () => engine, getSettings: () => settings, toast, addLog,
   dialog: (title, html) => alertDlg(title, html),
@@ -547,24 +583,37 @@ const market = initMarket({
   setInterval(checkUpdate, 5 * 60000);
 })();
 
-// Bandeau « nouvelle version » : l'hébergeur peut servir une ancienne copie quelques minutes.
+// Bandeau « nouvelle version » : affiché seulement si une version PLUS RÉCENTE est réellement servie
+// (version.json, index.html et app.js à jour). L'hébergeur peut servir quelques minutes des fichiers de
+// versions différentes : dans ce cas on attend, sans bandeau.
 async function checkUpdate() {
   try {
+    const bar = $('#updBar');
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
     const { version } = await r.json();
-    if (version && version !== __APP_VERSION__ && !$('#updBar')) {
-      const bar = document.createElement('div');
-      bar.id = 'updBar';
-      bar.innerHTML = '<span>Nouvelle version de RugSniper disponible</span><button class="btn small">Mettre à jour</button>';
-      bar.querySelector('button').onclick = async () => {
-        const regs = await navigator.serviceWorker?.getRegistrations?.() || [];
-        await Promise.all(regs.map(x => x.update().catch(() => {})));
-        const keys = await caches?.keys?.() || [];
-        await Promise.all(keys.map(k => caches.delete(k)));
-        location.reload();
-      };
-      document.body.appendChild(bar);
-    }
+    if (!isNewer(version, __APP_VERSION__)) { bar?.remove(); return; }
+    if (bar) return;
+    let tried = null;
+    try { tried = localStorage.getItem('rs.updTried'); } catch { /* stockage indisponible */ }
+    if (tried === String(version)) return; // déjà tenté : l'hébergeur sert encore l'ancienne copie
+    const [html, js] = await Promise.all([
+      fetch(`index.html?t=${Date.now()}`, { cache: 'no-store' }).then(x => x.text()),
+      fetch(`app.js?t=${Date.now()}`, { cache: 'no-store' }).then(x => x.text()),
+    ]);
+    if (!html.includes(`app.js?v=${version}`) || !js.includes(`"${version}"`)) return;
+    const el = document.createElement('div');
+    el.id = 'updBar';
+    el.innerHTML = '<span>Nouvelle version de RugSniper disponible</span><button class="btn small">Mettre à jour</button>';
+    el.querySelector('button').onclick = async () => {
+      try { localStorage.setItem('rs.updTried', String(version)); } catch { /* ignore */ }
+      const regs = await navigator.serviceWorker?.getRegistrations?.() || [];
+      await Promise.all(regs.map(x => x.update().catch(() => {})));
+      const keys = await caches?.keys?.() || [];
+      await Promise.all(keys.map(k => caches.delete(k)));
+      location.replace(`${location.pathname}?u=${version}`); // URL neuve : contourne la copie en cache de l'hébergeur
+    };
+    document.body.appendChild(el);
   } catch { /* hors ligne */ }
 }
-setInterval(() => engine && render(), 5000);
+if (location.search.includes('u=')) history.replaceState(null, '', location.pathname); // nettoie l'URL après mise à jour
+setInterval(() => engine && renderLive(), 1000);

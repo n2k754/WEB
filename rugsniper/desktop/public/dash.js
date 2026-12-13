@@ -9,7 +9,13 @@ const sgn = (n, d = 2) => (n > 0 ? '+' : '') + fmt(n, d);
 const ago = t => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 60 ? `${s | 0}s` : s < 3600 ? `${(s / 60) | 0}min` : s < 86400 ? `${(s / 3600) | 0}h` : `${(s / 86400) | 0}j`; };
 const hhmm = t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const COL = { pink: '#ff2bd6', green: '#2bff88', cyan: '#22d3ee', yellow: '#facc15', red: '#ff3b6b', violet: '#a78bfa', muted: '#7d86a8' };
-const STAGE = { 'acheté': COL.green, candidat: COL.cyan, 'vérif en attente': COL.yellow, 'anti-rug ✗': COL.red, 'filtré': '#4b5275' };
+const STAGE = {
+  'acheté': COL.green, candidat: COL.cyan, confirmation: COL.cyan, 'attend un repli': COL.cyan, 'vérif en attente': COL.yellow,
+  'anti-rug ✗': COL.red, 'qualité ✗': COL.pink, 'timing ✗': COL.violet, 'cerveau ✗': COL.violet, 'garde-fou ⛔': COL.yellow,
+  'gain/risque insuffisant': COL.violet, 'prix déjà parti': COL.violet, 'chute en cours': COL.red, 'simulation seulement': '#4b5275', 'filtré': '#4b5275',
+};
+const HOT = new Set(['acheté', 'candidat', 'confirmation', 'attend un repli']);           // tokens en passe d'être achetés
+const LEGEND = [['acheté', COL.green], ['candidat / confirmation', COL.cyan], ['vérif anti-rug', COL.yellow], ['anti-rug ✗', COL.red], ['qualité ✗', COL.pink], ['timing / cerveau ✗', COL.violet], ['filtré', '#4b5275']];
 // .html = … : ne réécrit le DOM que si le contenu a changé (garde le survol, le défilement et les clics).
 Object.defineProperty(HTMLElement.prototype, 'html', { set(h) { if (this._h !== h) { this._h = h; this.innerHTML = h; } } });
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -67,7 +73,7 @@ function histogram(cv, radar) {
   const bins = Array.from({ length: 10 }, () => ({ ok: 0, flt: 0, rug: 0 }));
   for (const r of radar) {
     const b = bins[Math.max(0, Math.min(9, Math.floor((r.score || 0) / 10)))];
-    if (r.stage === 'anti-rug ✗') b.rug++; else if (r.stage === 'filtré') b.flt++; else b.ok++;
+    if (/✗|⛔|chute/.test(r.stage)) b.rug++; else if (HOT.has(r.stage) || r.stage === 'vérif en attente') b.ok++; else b.flt++;
   }
   const max = Math.max(1, ...bins.map(b => b.ok + b.flt + b.rug));
   const bw = (w - 10) / 10, padB = 18;
@@ -134,7 +140,7 @@ function drawNet(now) {
     const r = n.r, hb = r.theme && H.get(r.theme);
     const ax = hb ? hb.x : cx, ay = hb ? hb.y : cy;
     const spread = hb ? Math.min(w, h) * 0.13 : Math.min(w, h) * 0.3;
-    const bonus = r.stage === 'acheté' || r.stage === 'candidat' ? 0.55 : 1;   // les meilleurs se rapprochent du cœur
+    const bonus = HOT.has(r.stage) ? 0.55 : 1;   // les meilleurs se rapprochent du cœur
     const tx = (hb ? ax + (cx - ax) * (1 - bonus) * 0.6 : ax) + Math.cos(n.a + t * 0.05) * spread * n.d * (hb ? 1 : 1.6);
     const ty = (hb ? ay + (cy - ay) * (1 - bonus) * 0.6 : ay) + Math.sin(n.a + t * 0.05) * spread * n.d;
     n.x += (tx - n.x) * 0.05; n.y += (ty - n.y) * 0.05;
@@ -142,16 +148,17 @@ function drawNet(now) {
     const to = hb || core;
     c.strokeStyle = (hb?.color || '#7d86a8') + '22'; c.lineWidth = 0.6;
     c.beginPath(); c.moveTo(n.x, n.y); c.lineTo(to.x, to.y); c.stroke();
-    if (!reduced && (r.stage === 'candidat' || r.stage === 'acheté') && Math.random() < 0.06) net.particles.push({ from: n, to: core, p: 0, col: STAGE[r.stage] });
+    if (!reduced && HOT.has(r.stage) && Math.random() < 0.06) net.particles.push({ from: n, to: core, p: 0, col: STAGE[r.stage] });
   }
   for (const n of net.nodes.values()) {
     const r = n.r, col = STAGE[r.stage] || COL.muted, hb = r.theme && H.get(r.theme);
     const fade = Math.min(1, (now - n.born) / 600);
-    c.globalAlpha = fade * (r.stage === 'filtré' ? 0.55 : 1);
-    if (r.stage !== 'filtré') { c.shadowColor = col; c.shadowBlur = 14; }
+    const dim = r.stage === 'filtré' || r.stage === 'simulation seulement';
+    c.globalAlpha = fade * (dim ? 0.55 : 1);
+    if (!dim) { c.shadowColor = col; c.shadowBlur = 14; }
     c.fillStyle = col; c.beginPath(); c.arc(n.x, n.y, n.size, 0, 7); c.fill(); c.shadowBlur = 0;
     if (hb) { c.strokeStyle = hb.color; c.lineWidth = 1.2; c.beginPath(); c.arc(n.x, n.y, n.size + 2.5, 0, 7); c.stroke(); }
-    if (r.stage === 'acheté' || (r.stage === 'candidat' && n.size > 5) || net.hover === n) {
+    if (r.stage === 'acheté' || (HOT.has(r.stage) && n.size > 5) || net.hover === n) {
       c.fillStyle = '#e8ecff'; c.font = '600 10.5px ui-monospace,monospace'; c.fillText(String(r.sym).slice(0, 12), n.x + n.size + 4, n.y + 3);
     }
     c.globalAlpha = 1;
@@ -190,7 +197,7 @@ $('#netCanvas').addEventListener('mousemove', e => {
   const tip = $('#netTip');
   if (!best) { tip.hidden = true; return; }
   const r = best.r, th = S.themes.find(t => t.id === r.theme);
-  tip.innerHTML = `<b>${esc(r.sym)}</b> <small class="muted">${esc(r.name)}</small><br>
+  tip.innerHTML = `<b>${esc(r.sym)}</b> <small class="muted">${esc(r.name)} · ${esc(r.chain || 'solana')}</small><br>
     Score <b>${r.score}</b> · <span style="color:${STAGE[r.stage] || '#fff'}">${esc(r.stage)}</span>${th ? ` · <span style="color:${th.color}">${esc(th.label)}</span>` : ''}<br>
     Liq ${usd(r.liq)} · MC ${usd(r.mcap)} · Vol 5m ${usd(r.vol5)} · ${r.ch5 == null ? '' : sgn(r.ch5, 0) + '%'}<br>
     <small class="muted">${esc([...(r.fails || []), ...(r.reasons || [])].slice(0, 4).join(' · '))}</small>`;
@@ -251,7 +258,7 @@ function render() {
   // réseau
   syncNodes();
   const cnt = st => S.radar.filter(r => r.stage === st).length;
-  $('#netStats').html = `<span>NŒUDS <b>${S.radar.length}</b></span><span>SUIVIS <b>${S.stats.watching}</b></span><span>CANDIDATS <b>${cnt('candidat') + cnt('acheté')}</b></span><span>ANTI-RUG ✗ <b>${cnt('anti-rug ✗')}</b></span><span>SCAN <b>${S.stats.scanMs ? Math.round(S.stats.scanMs) + ' ms' : '—'}</b></span>`;
+  $('#netStats').html = `<span>NŒUDS <b>${S.radar.length}</b></span><span>SUIVIS <b>${S.stats.watching}</b></span><span>CANDIDATS <b>${S.radar.filter(r => HOT.has(r.stage)).length}</b></span><span>REJETÉS <b>${S.radar.filter(r => /✗|⛔/.test(r.stage)).length}</b></span><span>SCAN <b>${S.stats.scanMs ? Math.round(S.stats.scanMs) + ' ms' : '—'}</b></span>`;
   // équité
   const eq = S.equity, e0 = eq[0]?.[1], e1 = eq.at(-1)?.[1];
   $('#eqVal').textContent = e1 == null ? '—' : `${fmt(e1, 3)} SOL`;
@@ -287,7 +294,7 @@ function render() {
   // légende réseau
   if (!$('#netLegend').dataset.done) {
     $('#netLegend').dataset.done = 1;
-    $('#netLegend').innerHTML = Object.entries(STAGE).map(([k, c]) => `<span><i style="background:${c}"></i>${esc(k)}</span>`).join('') + '<span class="muted">· anneau = narrative · taille = liquidité · clic = ouvrir DexScreener</span>';
+    $('#netLegend').innerHTML = LEGEND.map(([k, c]) => `<span><i style="background:${c}"></i>${esc(k)}</span>`).join('') + '<span class="muted">· anneau = narrative · taille = liquidité · clic = ouvrir DexScreener</span>';
   }
 }
 

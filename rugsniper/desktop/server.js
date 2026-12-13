@@ -24,9 +24,8 @@ const { Feeds } = await import('./feeds.js');
 // ------------------------------------------------------------------ réglages PC
 const DESKTOP_DEFAULTS = {
   watchMax: 1200,          // tokens suivis en même temps
-  scanBatch: 240,          // tokens ré-analysés par scan (8 requêtes DexScreener)
-  parallelChecks: 6,       // contrôles anti-rug simultanés
-  scanSec: 8,
+  scanBatch: 180,          // tokens ré-analysés par cycle (6 requêtes DexScreener, dans la limite de 300/min)
+  radarMax: 220,           // tokens affichés sur la carte de liquidité
   useNarratives: true,
   narrativeMaxBonus: 15,
   pumpLive: true,
@@ -35,7 +34,7 @@ const DESKTOP_FIELDS = [['PC : analyse massive & narratives', [
   ['pumpLive', 'Flux pump.fun en direct (tous les nouveaux tokens)', 'bool'],
   ['watchMax', 'Tokens suivis en même temps', 'num'],
   ['scanBatch', 'Tokens ré-analysés par scan', 'num'],
-  ['parallelChecks', 'Contrôles anti-rug en parallèle', 'num'],
+  ['radarMax', 'Tokens affichés sur la carte', 'num'],
   ['useNarratives', 'Bonus narratives & actualité', 'bool'],
   ['narrativeMaxBonus', 'Bonus narrative max (points)', 'num'],
 ]]];
@@ -123,7 +122,7 @@ function tracker() {
   let streak = 0;
   for (const t of tr) { if (t.pnlSol > 0) streak++; else break; }
   const bought = engine.radar.filter(r => r.stage === 'acheté');
-  const cands = engine.radar.filter(r => r.stage === 'candidat' || r.stage === 'acheté');
+  const cands = engine.radar.filter(r => ['candidat', 'confirmation', 'attend un repli', 'acheté'].includes(r.stage));
   return {
     bestX: xs.length ? Math.max(...xs) : 0,
     streak,
@@ -153,7 +152,7 @@ function snapshot() {
     radar: engine.radar.slice(0, 160).map(r => ({
       mint: r.mint, sym: r.pair.baseToken.symbol, name: r.pair.baseToken.name, score: r.score, stage: r.stage, theme: r.theme,
       liq: r.pair.liquidity?.usd || 0, mcap: r.pair.marketCap || r.pair.fdv || 0, vol5: r.pair.volume?.m5 || 0, ch5: r.pair.priceChange?.m5 ?? null,
-      src: r.src, dex: r.pair.dexId, reasons: r.reasons, fails: r.fails, url: r.pair.url, t: r.t,
+      src: r.src, dex: r.pair.dexId, chain: r.pair.chainId || 'solana', reasons: r.reasons, fails: r.fails, url: r.pair.url, t: r.t,
     })),
     flow: flow.slice(0, 60),
     logs: logs.slice(0, 120),

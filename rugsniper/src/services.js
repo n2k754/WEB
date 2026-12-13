@@ -68,8 +68,8 @@ export function tradingViewWidget(container, type, config) {
   return p;
 }
 
-export function dexChartEmbed(pairAddress) {
-  return `https://dexscreener.com/solana/${pairAddress}?embed=1&loadChartSettings=0&trades=0&tabs=0&info=0&chartLeftToolbar=0&chartTheme=dark&theme=dark&chartStyle=1&chartType=usd&interval=1`;
+export function dexChartEmbed(pairAddress, chain = 'solana') {
+  return `https://dexscreener.com/${chain}/${pairAddress}?embed=1&loadChartSettings=0&trades=0&tabs=0&info=0&chartLeftToolbar=0&chartTheme=dark&theme=dark&chartStyle=1&chartType=usd&interval=1`;
 }
 
 // ------------------------------------------------------------------ tests de connexion

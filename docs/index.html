@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#06100c">
+  <meta name="theme-color" content="#070812">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="RugSniper">
@@ -31,29 +31,36 @@
         <button id="installBtn" class="btn primary wide">Installer</button>
       </div>
 
-      <div class="card hero">
+      <div class="card hero panel">
+        <div class="plabel mono" id="heroLabel">BOT_001 // STANDBY</div>
         <div class="row between">
           <div>
-            <div class="muted small">Solde <span id="balLabel">simulé</span></div>
+            <div class="muted tiny mono">SOLDE <span id="balLabel">simulé</span></div>
             <div class="big" id="balance">—</div>
+            <div class="muted tiny mono" id="balSub"></div>
           </div>
           <div class="right">
-            <div class="muted small">PnL du jour</div>
+            <div class="muted tiny mono">PNL DU JOUR · LIVE</div>
             <div class="big" id="dayPnl">0</div>
+            <div class="muted tiny mono" id="pnlSub"></div>
           </div>
         </div>
+        <div id="heroSpark"></div>
+        <div class="hstats" id="heroStats"></div>
         <button id="toggleBot" class="btn primary wide">▶ Démarrer le bot</button>
         <div class="muted small center" id="status">Arrêté</div>
       </div>
 
+      <div id="cockpit"></div>
+
       <div class="row between"><h3>Services connectés</h3><button class="link" id="reconnect">Reconnecter ↻</button></div>
       <div id="strip" class="strip"></div>
 
-      <h3>Positions ouvertes <span id="posCount" class="muted"></span></h3>
+      <h3 class="mono">POSITIONS OUVERTES <span id="posCount" class="muted"></span></h3>
       <div id="positions"><p class="muted small">Aucune position.</p></div>
       <button id="panic" class="btn danger wide" hidden>⚠ Tout vendre maintenant</button>
 
-      <h3 id="logTitle">Toutes les actions</h3>
+      <h3 id="logTitle" class="mono">EXECUTION LOG · LIVE</h3>
       <p class="small muted" style="margin:-4px 2px 8px">Touche un service ci-dessus pour ne voir que ses actions.</p>
       <div id="log" class="log"></div>
 
@@ -113,6 +120,6 @@
 
   <dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
   <div id="toast"></div>
-  <script src="app.js?v=202612131013"></script>
+  <script src="app.js?v=202612131015"></script>
 </body>
 </html>

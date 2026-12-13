@@ -6,7 +6,8 @@ Application mobile installable (PWA) qui :
 2. **note chaque token** (âge, market cap, liquidité, volume 5 min, achats/ventes, momentum, réseaux) ;
 3. **vérifie les pièges à rug on-chain** : mint authority et freeze authority révoquées, concentration des holders (top 10, plus gros holder) ;
 4. **achète automatiquement** les meilleurs candidats via Jupiter (route pump.fun, PumpSwap, Raydium, Meteora…) ;
-5. **revend automatiquement** : take profit en 2 temps, trailing stop, stop loss, durée max, et **sortie d’urgence anti-rug** (liquidité retirée, chute brutale, pression vendeuse).
+5. **décide lui-même des prix** : pour chaque token, le bot estime le *gain possible* (score, place pour monter, flux acheteur, jeunesse) et le *risque* (volatilité), n'achète que si gain ≥ 2 × risque, refuse de courir après un prix qui a déjà bondi pendant l'analyse (ou qui chute), puis fixe sa propre **cible, son stop, son trailing et sa durée** pour cette position ;
+6. **revend automatiquement** : TP1 puis stop remonté au prix d'entrée, cible, trailing, sortie si l'élan retombe, durée max (prolongée si le token reste fort), et **sortie d’urgence anti-rug** (liquidité retirée, chute brutale, pression vendeuse).
 
 L’idée « sniper les rugs » : entrer tôt sur les tokens qui ont du flux acheteur et sortir *avant* que le dev ou les gros holders ne vident la liquidité.
 
@@ -28,7 +29,17 @@ L’idée « sniper les rugs » : entrer tôt sur les tokens qui ont du flux ach
   (+ RugCheck), et les swaps par Jupiter *order → execute* (Jupiter diffuse et confirme la transaction).
   Secours : RPC des réglages, puis RPC publics, puis ancienne API Jupiter.
 - Une source anti-rug indisponible ne bloque plus le token définitivement : il est réessayé plus tard.
-- Bandeau « Nouvelle version disponible » quand l’app hébergée a été mise à jour.
+- Bandeau « Nouvelle version disponible » **uniquement** quand une version plus récente est réellement servie (version, page et code vérifiés) ; jamais pour une ancienne copie en cache.
+- **Multi-blockchains** : le bot analyse en même temps Solana, Base, BNB Chain, Ethereum, Arbitrum, Polygon, Avalanche et Optimism (Réglages → *Blockchains analysées*). Anti-rug EVM via GoPlus (honeypot, taxes, code fermé, propriétaire caché…). **Le trading réel reste limité à Solana** ; les autres chaînes se tradent en simulation.
+- **Décisions intelligentes** (`src/brain.js`, désactivable dans Réglages) : le bot apprend de ses propres trades. Poids de capital par blockchain selon sa performance (pause de 45 min d'une chaîne qui perd nettement), qualité de chaque source de découverte, régime de marché (largeur du radar : marché froid = seuil +8 et mises ×0.7), série de pertes/gains (mises ×0.6/×0.4 après 3/5 pertes), diversification (max 60 % des positions sur une chaîne, pas de clone du même symbole). Tout est visible dans le panneau *AI BRAIN* et dans le log d'achat (🧠).
+- **Bonnes décisions, au bon moment** (`src/quality.js`, `src/timing.js`) : chaque token passe un entonnoir avant l'achat. (1) *Qualité* : refus des tokens déjà explosés (> +400 % en 1 h), en chute, à liquidité ridicule face au market cap, à micro-transactions ou volume 5 min délirant (wash trading), ou dominés par les vendeurs ; bonus/malus selon l'accélération du volume. (2) *Timing* : le bot garde l'historique des prix de chaque token et attend une confirmation (2 observations ≥ 3 s) ; il n'achète ni un pic isolé (« j'attends un repli »), ni un token qui retombe de plus de 10 % de son pic, ni une liquidité qui fond ; bonus sur un petit repli dans une tendance haussière. (3) *Cerveau* : seuil relevé à mesure que les positions s'ouvrent, et malus pour les profils (âge / market cap / élan) qui ont déjà fait perdre le bot. (4) Au plus 2 nouveaux achats par cycle : les meilleurs scores d'abord. Une position qui stagne (±4 % sans jamais dépasser +10 %) est vendue pour libérer la place. Score min. 62 et gain/risque min. 2,5 par défaut (réglables). L'entonnoir est visible dans *AI BRAIN*.
+- **Vitesse** : analyse des tokens suivis toutes les 2 s (recherche de nouveaux tokens toutes les 5 s, indépendante), suivi des positions toutes les secondes, re-vérification des tokens en attente de confirmation toutes les 2,5 s. L'anti-rug (Jupiter / RugCheck / GoPlus) est lancé pendant l'attente de confirmation et mis en cache 90 s : à l'achat il est déjà fait ; le solde est lu en parallèle du prix frais. Le bot ne vise que les memecoins (market cap 8 k$ – 250 k$, tokens de moins de 30 min) ; aucun scanner de cryptos établies.
+- **Skills de day trading adaptés aux memecoins** (inspirés du pack `Jakeschincariol/day-trader-skill`, réécrits en JS pour le bot) : *trader-risk* → `src/riskgate.js`, garde-fou PASS/BLOCK avant chaque achat (perte max du jour, trades max/jour, pause après N pertes d'affilée, exposition max du capital) ; *trader-budget* → plafond de mise pour que la perte si le stop saute reste ≤ X % du capital (`maxLossTradePct`) ; *trader-timemachine* → `src/simulate.js`, 10 000 séquences tirées dans tes vrais trades (chance de profit, pire/meilleur 5 %, risque de drawdown, jamais une prédiction) ; *trader-alerts* → alertes d'achat, de vente, de garde-fou et de perte max (vibration + notification). *trader-scanner / entry / exit* existent déjà (`risk.js`, `timing.js`, `plan.js`) ; *trader-broker* = le mode simulation / réel. Non repris : news, analyst et pelosi (actions américaines, sans équivalent pour les memecoins).
+- **Serveur 24 h/24** (`server/`, `Dockerfile`, `SERVER.md`) : même moteur que l'app, en simulation uniquement, tableau de bord protégé par jeton, reprise automatique après redémarrage. Voir `SERVER.md` pour le déploiement.
+- **Plusieurs positions en parallèle** (8 par défaut) : analyses, achats et ventes partent en même temps, avec réservation du solde pour ne jamais dépasser le maximum.
+- **Dashboard néon** (inspiré d'une vidéo) : streak, carte de liquidité en bulles, courbe d'equity, order flow, analytics, log d'exécution.
+- **Mode sniper** : scan toutes les 4 s, tokens de 0 à 30 min, re-analyse toutes les 8 s pour les tokens de moins de 10 min, priorité aux plus frais.
+- Réglages → *Le bot décide des prix* : désactive-le pour revenir aux seuils fixes (TP/SL) de la section *Sorties fixes*.
 
 ## Démarrer
 
@@ -77,7 +88,7 @@ Même bot, mais sur ton ordinateur, avec un tableau de bord néon multi-panneaux
 Sur Mac : double-clique `RugSniper-PC.command` (clic droit → Ouvrir la première fois). En ligne de commande : `cd rugsniper && npm install --omit=dev && npm run pc`.
 
 **Ce que la version PC ajoute**
-- **Analyse massive** : jusqu’à 1 200 tokens suivis en même temps, 240 ré-analysés à chaque scan, 6 contrôles anti-rug en parallèle (réglable).
+- **Analyse massive** : jusqu’à 1 200 tokens suivis en même temps (multi-chaînes), 180 ré-analysés toutes les 2 s, 220 affichés sur la carte de liquidité (réglable). Le moteur est le même que sur mobile : cerveau adaptatif, qualité, timing et garde-fous.
 - **Flux pump.fun en direct** (PumpPortal) : chaque nouveau token et chaque migration est capté à la seconde et analysé dès qu’il a 1 minute.
 - **Actualité & narratives** : Cointelegraph, CoinDesk, Decrypt, Google News, Reddit (r/solana, r/memecoins…) et les tendances CoinGecko sont lus toutes les 5 min. 16 thèmes (IA, politique, chiens, chats, fêtes…) reçoivent une « chaleur » de 0 à 100. Un token qui colle à un thème chaud gagne jusqu’à +15 points de score. L’anti-rug reste obligatoire.
 - **Tableau de bord** : portefeuille, SOL/USD live, tracker IA (meilleur multiplicateur, série gagnante, confiance, latence), réseau neuronal / carte de liquidité (chaque point est un token analysé), courbe de capital, flux d’ordres, distribution des scores, narratives, actualité, positions et journal.
@@ -110,6 +121,13 @@ npm run build     # génère ../docs (servi par GitHub Pages)
 | `src/dex.js` | DexScreener + GeckoTerminal |
 | `src/risk.js` | filtres d’entrée, score, contrôles on-chain, décisions de sortie |
 | `src/trader.js` | RPC Solana, Jupiter, trader réel / simulé |
-| `src/engine.js` | boucle scan → achat → suivi → vente |
+| `desktop/` | version PC : serveur local, flux pump.fun / actualité, tableau de bord |
+| `src/narrative.js` | thèmes, chaleur des narratives, bonus de score, lecture RSS |
+| `src/engine.js` | boucle scan → achat → suivi → vente (parallèle, multi-chaînes) |
+| `src/evm.js` | anti-rug des chaînes EVM (GoPlus) |
+| `src/brain.js` | cerveau : poids par chaîne, régime de marché, séries, diversification |
+| `src/size.js` | mise variable décidée par le bot |
+| `src/plan.js` | cible / stop / trailing décidés par le bot |
+| `src/cockpit.js` | panneaux du dashboard |
 | `src/wallet.js` | wallet chiffré par PIN |
 | `src/main.js` | interface |

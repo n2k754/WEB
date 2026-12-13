@@ -2,9 +2,23 @@
 export const SOL_MINT = 'So11111111111111111111111111111111111111112';
 export const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 
+// Blockchains analysées. id = identifiant DexScreener, gecko = réseau GeckoTerminal, goplus = identifiant GoPlus (anti-rug EVM).
+// Le trading RÉEL n'est branché que sur Solana (Jupiter) : les autres chaînes sont analysées et tradées en simulation.
+export const CHAINS = [
+  { id: 'solana', label: 'Solana', gecko: 'solana', goplus: null },
+  { id: 'base', label: 'Base', gecko: 'base', goplus: '8453' },
+  { id: 'bsc', label: 'BNB Chain', gecko: 'bsc', goplus: '56' },
+  { id: 'ethereum', label: 'Ethereum', gecko: 'eth', goplus: '1' },
+  { id: 'arbitrum', label: 'Arbitrum', gecko: 'arbitrum', goplus: '42161' },
+  { id: 'polygon', label: 'Polygon', gecko: 'polygon_pos', goplus: '137' },
+  { id: 'avalanche', label: 'Avalanche', gecko: 'avax', goplus: '43114' },
+  { id: 'optimism', label: 'Optimism', gecko: 'optimism', goplus: '10' },
+];
+export const chainLabel = id => CHAINS.find(c => c.id === id)?.label || id;
+
 export const DEFAULTS = {
   // --- Mode ---
-  settingsVersion: 2,
+  settingsVersion: 8,
   autoStart: true,            // le bot démarre tout seul à l'ouverture de l'app
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
   signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
@@ -17,21 +31,28 @@ export const DEFAULTS = {
   jupiterApiKey: '',
   useGecko: true,             // source supplémentaire « nouveaux pools » (GeckoTerminal)
 
+  // --- Blockchains analysées en même temps (trading réel : Solana seulement) ---
+  chain_solana: true, chain_base: true, chain_bsc: true, chain_ethereum: true,
+  chain_arbitrum: true, chain_polygon: true, chain_avalanche: true, chain_optimism: true,
+
   // --- Cadence ---
-  scanSec: 10,                // scan des nouveaux tokens
-  pollSec: 3,                 // suivi des positions ouvertes
+  scanSec: 2,                 // analyse des tokens suivis (sniping : plus c'est rapide, plus on entre tôt)
+  discoverSec: 5,             // recherche de nouveaux tokens (les sources ne publient pas plus vite)
+  pollSec: 1,                 // suivi des positions ouvertes (prix en quasi temps réel)
 
   // --- Taille / risque ---
-  tradeSol: 0.05,             // SOL engagés par trade
-  maxPositions: 3,
+  tradeSol: 0.05,             // mise de BASE : le bot l'ajuste à chaque token (conviction, risque, liquidité)
+  sizeAuto: true,             // le bot décide de la mise de chaque trade
+  maxTradePct: 25,            // un trade ne dépasse jamais X % du capital
+  maxPositions: 8,            // positions ouvertes en même temps
   reserveSol: 0.03,           // jamais dépensé (frais réseau)
   dailyLossLimitSol: 0.3,     // coupe-circuit : stop si perte du jour >= ce montant
   slippageBps: 1500,          // 15 %
   priorityMaxLamports: 2_000_000, // 0.002 SOL max de priority fee (Jupiter « veryHigh »)
 
   // --- Filtres d'entrée (marché) ---
-  ageMinMin: 1,
-  ageMaxMin: 60,
+  ageMinMin: 0,               // sniper : on accepte les tokens dès leur apparition
+  ageMaxMin: 30,              // au-delà, ce n'est plus un lancement
   mcapMin: 8_000,
   mcapMax: 250_000,
   liqMin: 6_000,              // ignoré pour les courbes pump.fun (pas de LP retirable)
@@ -41,7 +62,15 @@ export const DEFAULTS = {
   change5mMin: -5,
   change5mMax: 150,
   requireSocials: false,
-  minScore: 55,
+  minScore: 62,               // score minimum (le bot l'ajuste selon le marché, ses résultats et le nombre de positions)
+  confirmScans: 2,            // le bot attend N observations du prix avant d'acheter (0 = achat immédiat)
+  maxH1Pct: 400,              // refuse un token déjà monté de plus de X % sur 1 h
+  maxTradesPerDay: 40,        // garde-fou : nombre max de trades par jour
+  maxLossStreak: 5,           // garde-fou : pause après N pertes d'affilée
+  lossPauseMin: 20,           // durée de cette pause (min)
+  maxExposurePct: 70,         // garde-fou : part max du capital engagée en positions
+  maxLossTradePct: 4,         // budget de risque : perte max d'un trade (si le stop saute) en % du capital
+  maxEntriesPerScan: 2,       // nouveaux achats max par cycle : il choisit les meilleurs, pas tous
 
   // --- Filtres anti-rug (on-chain) ---
   requireMintRevoked: true,
@@ -49,12 +78,21 @@ export const DEFAULTS = {
   top10MaxPct: 30,
   topHolderMaxPct: 10,
   rejectIfCheckFails: true,
+  evmMaxTaxPct: 10,           // chaînes EVM : taxe achat/vente max (%), via GoPlus
   useRugcheck: true,          // rapport RugCheck.xyz avant chaque achat
   rugcheckMaxScore: 50,       // score de risque normalisé max (0 = sûr, 100 = très risqué)
   rugcheckRejectCritical: true, // rejeter si risque critique (freeze, mint, LP non verrouillée, holders…)
   rugcheckRequired: false,    // rejeter si RugCheck ne répond pas
 
-  // --- Sorties ---
+  // --- Décisions intelligentes ---
+  brainOn: true,              // le bot s'adapte : performance par chaîne, régime de marché, série de pertes/gains
+  maxPerChainPct: 60,         // diversification : max X % des positions sur une même blockchain
+
+  // --- Le bot décide des prix ---
+  autoPrice: true,            // cible, stop, trailing et durée calculés par le bot pour chaque token (selon le gain possible)
+  minRewardRisk: 2.5,         // n'achète que si gain possible ≥ X × risque
+
+  // --- Sorties (utilisées seulement si « Le bot décide des prix » est désactivé) ---
   stopLossPct: 25,
   tp1Pct: 40,
   tp1SellPct: 50,
@@ -74,6 +112,11 @@ const KEY = 'rs.settings.v1';
 // Anciennes valeurs par défaut remplacées : migrées seulement si l'utilisateur ne les avait pas changées.
 const MIGRATIONS = {
   2: { ageMaxMin: [45, 60], vol5mMin: [3000, 2000], buys5mMin: [20, 15], minScore: [60, 55] },
+  3: { scanSec: [10, 6], ageMinMin: [1, 0], ageMaxMin: [60, 30] },
+  4: { scanSec: [6, 4], maxPositions: [3, 8] },
+  5: { pollSec: [3, 2] },
+  8: { scanSec: [4, 2], pollSec: [2, 1] },
+  7: { minScore: [55, 62], minRewardRisk: [2, 2.5] },
 };
 
 export function loadSettings() {
@@ -98,20 +141,29 @@ export const FIELDS = [
     ['autoStart', 'Démarrer le bot automatiquement à l’ouverture', 'bool'],
     ['jupiterApiKey', 'Clé API Jupiter (optionnelle, portal.jup.ag)', 'text'],
   ]],
+  ['Blockchains analysées (réel : Solana seulement)', CHAINS.map(c => [`chain_${c.id}`, c.label, 'bool'])],
   ['Réseau', [
     ['phantomAddress', 'Ton adresse Phantom', 'text'],
     ['rpcUrl', 'RPC Solana (Helius/QuickNode conseillé)', 'text'],
     ['jupiterBase', 'API Jupiter de secours (v1)', 'text'],
     ['useGecko', 'Source « nouveaux pools » GeckoTerminal', 'bool'],
-    ['scanSec', 'Scan toutes les (s)', 'num'],
-    ['pollSec', 'Suivi positions toutes les (s)', 'num'],
+    ['scanSec', 'Analyse des tokens toutes les (s, min 1,5)', 'num'],
+    ['discoverSec', 'Recherche de nouveaux tokens toutes les (s)', 'num'],
+    ['pollSec', 'Suivi positions toutes les (s, min 1)', 'num'],
   ]],
   ['Taille & risque', [
     ['paperStartSol', 'Capital simulation (SOL)', 'num'],
-    ['tradeSol', 'SOL par trade', 'num'],
+    ['sizeAuto', 'Le bot décide de la mise de chaque trade', 'bool'],
+    ['tradeSol', 'Mise de base par trade (SOL)', 'num'],
+    ['maxTradePct', 'Mise max par trade (% du capital)', 'num'],
     ['maxPositions', 'Positions simultanées max', 'num'],
     ['reserveSol', 'Réserve frais (SOL)', 'num'],
     ['dailyLossLimitSol', 'Perte max / jour (SOL)', 'num'],
+    ['maxLossTradePct', 'Perte max par trade (% du capital, si stop)', 'num'],
+    ['maxTradesPerDay', 'Garde-fou : trades max par jour', 'num'],
+    ['maxLossStreak', 'Garde-fou : pause après N pertes d’affilée', 'num'],
+    ['lossPauseMin', 'Durée de cette pause (min)', 'num'],
+    ['maxExposurePct', 'Garde-fou : capital max engagé (%)', 'num'],
     ['slippageBps', 'Slippage (bps, 1500 = 15 %)', 'num'],
     ['priorityMaxLamports', 'Priority fee max (lamports)', 'num'],
   ]],
@@ -128,6 +180,9 @@ export const FIELDS = [
     ['change5mMax', 'Variation 5 min max (%)', 'num'],
     ['requireSocials', 'Exiger site / X / Telegram', 'bool'],
     ['minScore', 'Score minimum (0-100)', 'num'],
+    ['confirmScans', 'Observations du prix avant achat (0 = immédiat)', 'num'],
+    ['maxH1Pct', 'Refuser si déjà +X % sur 1 h', 'num'],
+    ['maxEntriesPerScan', 'Nouveaux achats max par cycle', 'num'],
   ]],
   ['Entrée : anti-rug (on-chain)', [
     ['requireMintRevoked', 'Mint authority révoquée', 'bool'],
@@ -135,6 +190,7 @@ export const FIELDS = [
     ['top10MaxPct', 'Top 10 holders max (%)', 'num'],
     ['topHolderMaxPct', 'Plus gros holder max (%)', 'num'],
     ['rejectIfCheckFails', 'Rejeter si vérif impossible', 'bool'],
+    ['evmMaxTaxPct', 'Autres chaînes : taxe achat/vente max (%)', 'num'],
   ]],
   ['RugCheck', [
     ['useRugcheck', 'Analyser chaque token avec RugCheck', 'bool'],
@@ -142,7 +198,15 @@ export const FIELDS = [
     ['rugcheckRejectCritical', 'Rejeter les risques critiques', 'bool'],
     ['rugcheckRequired', 'Rejeter si RugCheck ne répond pas', 'bool'],
   ]],
-  ['Sorties', [
+  ['Décisions intelligentes', [
+    ['brainOn', 'Le bot s’adapte (marché, résultats, chaque blockchain)', 'bool'],
+    ['maxPerChainPct', 'Max de positions sur une même chaîne (%)', 'num'],
+  ]],
+  ['Le bot décide des prix', [
+    ['autoPrice', 'Le bot fixe lui-même cible / stop / trailing selon le gain possible', 'bool'],
+    ['minRewardRisk', 'Acheter seulement si gain possible ≥ X × risque', 'num'],
+  ]],
+  ['Sorties fixes (si le bot ne décide pas)', [
     ['stopLossPct', 'Stop loss (%)', 'num'],
     ['tp1Pct', 'Take profit 1 (%)', 'num'],
     ['tp1SellPct', 'Part vendue au TP1 (%)', 'num'],

@@ -1,6 +1,13 @@
 // Moteur du bot : découverte → analyse → achat → suivi → vente (TP / SL / trailing / anti-rug).
-import { discoverTokens, fetchPairs, priceInSol, solUsd } from './dex.js';
+import { discoverTokens, fetchPairs, priceInSol, solUsd, configureChains, rememberChain, chainOf, enabledChains } from './dex.js';
+import { brainContext, decide, featOf } from './brain.js';
+import { riskGate } from './riskgate.js';
+import { qualityCheck } from './quality.js';
+import { recordSample, timingDecision } from './timing.js';
+import { evmSafetyCheck } from './evm.js';
 import { marketCheck, safetyCheck, exitDecision } from './risk.js';
+import { planTrade } from './plan.js';
+import { sizeTrade } from './size.js';
 import { Rpc, LiveTrader, PaperTrader } from './trader.js';
 import { rugcheckSummary } from './services.js';
 import { tokenInfo, configureJupiter } from './jupiter.js';
@@ -16,6 +23,7 @@ export function loadState() {
   st.trades ||= [];
   st.paper ||= null;
   st.blacklist ||= [];
+  st.equity ||= { paper: [], live: [] };
   if (st.day !== today()) { st.day = today(); st.dayPnl = 0; }
   return st;
 }
@@ -23,19 +31,23 @@ export function loadState() {
 export class Engine {
   /**
    * hooks (optionnels, utilisés par la version PC) :
-   *  - extraTokens() → Map(mint → source) : flux supplémentaires (ex. pump.fun en direct) ;
+   *  - extraTokens() → Map(mint → source) : flux supplémentaires Solana (ex. pump.fun en direct) ;
    *  - scoreBoost(pair, m) → { bonus, tags, theme } : bonus de narrative/actualité.
    */
-  constructor({ settings, signer, onUpdate, onLog, onTrade, hooks = {} }) {
+  constructor({ settings, signer, onUpdate, onLog, onTrade, onAlert, hooks = {} }) {
     this.hooks = hooks;
-    this.stats = { analyzed: 0, filtered: 0, candidates: 0, checked: 0, rejected: 0, bought: 0, scanMs: 0, checkMs: 0 };
+    this.stats = { analyzed: 0, checked: 0, rejected: 0, bought: 0, scanMs: 0, checkMs: 0 };
     this.s = settings;
     configureJupiter(settings);
     this.signer = signer; // keypairSigner (bot) ou phantomSigner, null en simulation
     this.onUpdate = onUpdate || (() => {});
     this.onLog = onLog || (() => {});
     this.onTrade = onTrade || (() => {});
+    this.onAlert = onAlert || (() => {});
+    this.gate = { pass: true, blocks: [], info: { tradesToday: 0, streak: 0, exposurePct: 0 } };
+    configureChains(settings);
     this.state = loadState();
+    for (const p of this.state.positions) rememberChain(p.mint, p.chain);
     if (!this.state.paper) this.resetPaper();
     this.rpc = new Rpc(settings.rpcUrl);
     this.watch = new Map();      // mint -> { src, firstSeen, nextCheck }
@@ -43,6 +55,13 @@ export class Engine {
     this.blacklist = new Set(this.state.blacklist);
     this.running = false;
     this.busy = new Set();
+    this.funnel = { analysed: 0, filtered: 0, quality: 0, timing: 0, brain: 0, bought: 0 }; // entonnoir de décision (cumulé)
+    this.safetyCache = new Map(); // mint -> { t, p } vérifications anti-rug déjà lancées
+    this.analyzing = new Set();  // tokens en cours d'analyse (plusieurs en parallèle)
+    this.analyzingKeys = new Map(); // mint -> { chain, key } pour la diversification pendant l'analyse
+    this.opening = new Set();    // tokens validés, achat en cours
+    this.reservedSol = 0;        // SOL engagés par les achats en cours (évite de dépasser le solde)
+    this.skippedLive = new Set();
     this.balance = null;
     this.lastScan = null;
     this.alive = true;
@@ -88,7 +107,7 @@ export class Engine {
     if (this.state.day !== today()) { this.state.day = today(); this.state.dayPnl = 0; }
     this.running = true;
     this.log(`Bot démarré (${this.s.mode === 'live' ? 'RÉEL' : 'simulation'})`, 'ok');
-    this.loop('scan', () => this.scan(), Math.max(5, Number(this.s.scanSec) || 10) * 1000, () => this.running);
+    this.loop('scan', () => this.scan(), Math.max(1.5, Number(this.s.scanSec) || 2) * 1000, () => this.running);
     this.ensureMonitor();
     await this.refreshBalance();
   }
@@ -105,7 +124,7 @@ export class Engine {
   /** Surveillance des positions : tourne tant qu'il y a des positions, que le bot soit actif ou non. */
   ensureMonitor() {
     if (this.timers.monitor || !this.trader || !this.positions.length) return;
-    this.loop('monitor', () => this.monitor(), Math.max(2, Number(this.s.pollSec) || 3) * 1000, () => this.positions.length > 0);
+    this.loop('monitor', () => this.monitor(), Math.max(1, Number(this.s.pollSec) || 1) * 1000, () => this.positions.length > 0);
   }
 
   get monitoring() { return !!this.timers.monitor; }
@@ -122,86 +141,209 @@ export class Engine {
     this.timers[name] = setTimeout(tick, 0);
   }
 
+  /** PnL latent (positions ouvertes, au prix du moment). */
+  get unrealizedSol() { return this.positions.reduce((a, p) => a + ((p.valueSol ?? p.solIn) - p.solIn), 0); }
+  /** PnL du jour en temps réel : réalisé (trades fermés) + latent (positions ouvertes). */
+  get dayPnlLive() { return (this.state.dayPnl || 0) + this.unrealizedSol; }
+
+  /** Valeur totale (solde + positions ouvertes) pour la courbe d'equity. Un point toutes les 2 s au plus. */
+  equityNow() {
+    const cash = this.s.mode === 'live' ? this.balance : this.state.paper.sol;
+    if (cash == null) return null;
+    return cash + this.positions.reduce((a, p) => a + (p.valueSol ?? p.solIn), 0);
+  }
+
+  recordEquity(force = false) {
+    const v = this.equityNow();
+    if (v == null || !Number.isFinite(v)) return;
+    const arr = (this.state.equity[this.s.mode] ||= []);
+    const last = arr[arr.length - 1];
+    if (!force && last && Date.now() - last.t < 2000) return;
+    arr.push({ t: Date.now(), v });
+    if (arr.length > 900) arr.splice(0, 300, ...arr.slice(0, 300).filter((_, i) => i % 2 === 0)); // les plus anciens sont condensés
+  }
+
   async refreshBalance() {
-    try { this.balance = this.trader ? await this.trader.balance() : null; } catch (e) { this.log(`solde : ${e.message}`, 'err', this.signer?.kind === 'phantom' ? 'phantom' : 'bot'); }
+    try { this.balance = this.trader ? await this.trader.balance() : null; this.recordEquity(); } catch (e) { this.log(`solde : ${e.message}`, 'err', this.signer?.kind === 'phantom' ? 'phantom' : 'bot'); }
     this.onUpdate();
+  }
+
+  // ------------------------------------------------------------------ cerveau
+  brainCtx() {
+    return brainContext({ trades: this.state.trades.filter(x => x.mode === this.s.mode), radar: this.radar, minScore: this.s.minScore });
+  }
+
+  /** Répartition courante des positions (ouvertes + en cours d'entrée) par blockchain, pour la diversification. */
+  liveBrain() {
+    const chainCounts = {};
+    const openSyms = new Set();
+    for (const p of this.positions) {
+      const c = p.chain || 'solana';
+      chainCounts[c] = (chainCounts[c] || 0) + 1;
+      openSyms.add(`${c}:${String(p.sym).toLowerCase()}`);
+    }
+    for (const { chain, key } of this.analyzingKeys.values()) { chainCounts[chain] = (chainCounts[chain] || 0) + 1; openSyms.add(key); }
+    const s = this.s;
+    const multi = s.mode !== 'live' && enabledChains().length > 1; // réel = Solana seulement : pas de plafond par chaîne
+    const maxPerChain = multi ? Math.max(2, Math.ceil(s.maxPositions * (Number(s.maxPerChainPct) || 60) / 100)) : 0;
+    const openCount = this.positions.length + this.opening.size + this.analyzing.size;
+    return { chainCounts, openSyms, maxPerChain, openCount };
   }
 
   // ------------------------------------------------------------------ scan / entrée
   async scan() {
     const s = this.s;
     const t0 = Date.now();
-    const { tokens, errors } = await discoverTokens({ useGecko: s.useGecko });
-    errors.forEach(e => this.log(`Source indisponible — ${e}`, 'warn', 'dex'));
-    for (const [mint, src] of this.hooks.extraTokens?.() || []) if (!tokens.has(mint)) tokens.set(mint, src);
+    this.recordEquity();
+    // Découverte espacée (les sources n'émettent pas plus vite) ; l'analyse des tokens suivis, elle, tourne à chaque cycle.
+    let tokens = new Map();
+    let discoveredNow = false;
+    if (Date.now() - (this.lastDiscover || 0) >= (Number(s.discoverSec) || 5) * 1000) {
+      this.lastDiscover = Date.now();
+      discoveredNow = true;
+      const r = await discoverTokens({ useGecko: s.useGecko });
+      tokens = r.tokens;
+      this.discovered = tokens.size;
+      r.errors.forEach(e => this.log(`Source indisponible — ${e}`, 'warn', 'dex'));
+    }
+    for (const [mint, src] of this.hooks.extraTokens?.() || []) if (!tokens.has(mint)) tokens.set(mint, { src, chain: 'solana' });
     const now = Date.now();
-    for (const [mint, src] of tokens) {
-      if (!this.watch.has(mint) && !this.blacklist.has(mint)) this.watch.set(mint, { src, firstSeen: now, nextCheck: 0, checks: 0 });
+    for (const [mint, info] of tokens) {
+      if (!this.watch.has(mint) && !this.blacklist.has(mint)) this.watch.set(mint, { src: info.src, chain: info.chain, firstSeen: now, nextCheck: 0 });
     }
     // Purge : vieux tokens et liste trop longue
-    const watchMax = Number(s.watchMax) || 150;
-    for (const [mint, w] of this.watch) if (now - w.firstSeen > (s.ageMaxMin + 5) * 60000 || w.dead) this.watch.delete(mint);
-    while (this.watch.size > watchMax) this.watch.delete(this.watch.keys().next().value);
+    for (const [mint, w] of this.watch) if (now - w.firstSeen > (s.ageMaxMin + 5) * 60000) this.watch.delete(mint);
+    while (this.watch.size > (Number(s.watchMax) || 300)) this.watch.delete(this.watch.keys().next().value);
 
-    // Priorité aux tokens jamais analysés, puis aux plus anciens contrôles.
-    const due = [...this.watch].filter(([, w]) => w.nextCheck <= now)
-      .sort((a, b) => a[1].checks - b[1].checks || a[1].nextCheck - b[1].nextCheck)
-      .map(([m]) => m).slice(0, Number(s.scanBatch) || 90);
-    this.lastScan = { t: now, discovered: tokens.size, watching: this.watch.size };
+    const due = [...this.watch].filter(([, w]) => w.nextCheck <= now).map(([m]) => m).slice(0, Number(s.scanBatch) || 150);
+    this.lastScan = { t: now, discovered: this.discovered ?? tokens.size, watching: this.watch.size, chains: new Set([...this.watch.values()].map(w => w.chain)).size, ms: Date.now() - t0 };
     if (!due.length) return;
 
-    const pairs = await fetchPairs(due);
-    const sol = await solUsd();
+    const [pairs, sol] = await Promise.all([fetchPairs(due, { ttlMs: 1000 }), solUsd()]);
+    this.lastScan.ms = Date.now() - t0; // découverte + prix : durée totale d'un cycle d'analyse
+    this.stats.scanMs = this.lastScan.ms;
     const candidates = [];
+    const brain = s.brainOn !== false ? this.brainCtx() : null;
     let passed = 0;
     for (const mint of due) {
       const pair = pairs.get(mint);
       const w = this.watch.get(mint);
-      w.checks++;
-      if (!pair) { w.nextCheck = now + 30_000; if (w.checks > 8) w.dead = true; continue; }
-      const m = marketCheck(pair, s, now);
-      const boost = this.hooks.scoreBoost?.(pair, m);
-      if (boost?.bonus) { m.score = Math.min(100, m.score + boost.bonus); m.reasons.push(...boost.tags); }
-      m.theme = boost?.theme || null;
+      if (!pair) { w.nextCheck = now + 30_000; continue; }
+      recordSample(w, pair, now);
+      const m0 = marketCheck(pair, s, now);
+      const boost = this.hooks.scoreBoost?.(pair, m0); // narratives/actualité (PC)
+      if (boost?.bonus) { m0.score = Math.min(100, m0.score + boost.bonus); m0.reasons.push(...boost.tags); }
+      if (boost) m0.theme = boost.theme;
+      this.funnel.analysed++;
       this.stats.analyzed++;
-      this.pushRadar({ mint, pair, src: w.src, ...m, stage: m.pass ? 'candidat' : 'filtré' });
-      if (m.pass) passed++;
-      if (m.pass && m.score >= s.minScore) candidates.push({ mint, pair, m });
-      else {
-        this.stats.filtered++;
-        w.nextCheck = now + 20_000; // ré-analyse plus tard (volume/âge évoluent)
-        // Token mort (plus de 10 min, quasi aucun volume) : on arrête de le suivre.
-        if (m.ageMin > 10 && (pair.volume?.m5 || 0) < 100 && w.checks > 3) w.dead = true;
+      const live = s.mode === 'live' && pair.chainId !== 'solana'; // trading réel : Solana seulement
+      this.pushRadar({ mint, pair, src: w.src, ...m0, stage: live ? 'simulation seulement' : m0.pass ? 'candidat' : 'filtré' });
+      if (m0.pass) passed++;
+      if (live) { w.nextCheck = now + 60_000; continue; }
+      const retryIn = m0.ageMin <= 10 ? 8_000 : 20_000; // sniper : les tokens très jeunes sont revus plus souvent
+      if (!m0.pass) { this.funnel.filtered++; w.nextCheck = now + retryIn; continue; }
+      // 1) qualité : volume truqué, liquidité ridicule, pump déjà fait, vendeurs dominants
+      const q = qualityCheck(pair, m0, s);
+      if (q.fails.length) {
+        this.funnel.quality++;
+        this.pushRadar({ mint, pair, src: w.src, ...m0, fails: [...m0.fails, ...q.fails], stage: 'qualité ✗' });
+        w.nextCheck = now + 30_000; continue;
       }
+      // 2) timing : confirmation sur plusieurs observations, pas d'achat sur un pic ni sur un token qui retombe
+      const tm = timingDecision(w.hist, { s, pump: pair.dexId === 'pumpfun' }, now);
+      if (tm.action === 'wait' && m0.score >= s.minScore - 5) this.prewarmSafety(mint, pair); // l'anti-rug se fait pendant l'attente : l'achat sera instantané
+      if (tm.action !== 'buy') {
+        const wait = tm.action === 'wait';
+        if (!wait) this.funnel.timing++;
+        this.pushRadar({ mint, pair, src: w.src, ...m0, reasons: [...m0.reasons, ...q.reasons], fails: wait ? m0.fails : [...m0.fails, tm.reason], stage: wait ? (/repli/.test(tm.reason) ? 'attend un repli' : 'confirmation') : 'timing ✗' });
+        w.nextCheck = now + (wait ? 2_500 : 12_000); continue;
+      }
+      const feat = featOf(pair, m0);
+      const m = { ...m0, score: Math.max(0, Math.min(100, m0.score + q.adjust + tm.adjust)), reasons: [...m0.reasons, ...q.reasons, ...(tm.note ? [tm.note] : [])] };
+      if (brain) {
+        const d = decide({ pair, m, src: w.src, feat }, brain, this.liveBrain());
+        if (d.skip) { this.funnel.brain++; this.pushRadar({ mint, pair, src: w.src, ...m, fails: [...m.fails, d.skip], stage: 'cerveau ✗' }); w.nextCheck = now + 15_000; continue; }
+        if (!d.pass) { this.funnel.brain++; w.nextCheck = now + retryIn; continue; }
+        candidates.push({ mint, pair, m, brain: d, src: w.src, feat });
+      } else if (m.score >= s.minScore) candidates.push({ mint, pair, m, src: w.src, feat });
+      else w.nextCheck = now + retryIn;
     }
-    this.stats.candidates += candidates.length;
-    this.stats.scanMs = Date.now() - t0;
 
-    this.log(`Scan : ${tokens.size} tokens découverts, ${due.length} analysés, ${passed} passent les filtres, ${candidates.length} candidat${candidates.length > 1 ? 's' : ''}`, 'info', 'dex');
-    candidates.sort((a, b) => b.m.score - a.m.score);
-    // Contrôles anti-rug en parallèle (par lots), puis achats dans l'ordre du score.
-    const par = Math.max(1, Number(s.parallelChecks) || 1);
-    const queue = candidates.filter(c => !this.positions.some(p => p.mint === c.mint) && !this.busy.has(c.mint));
-    while (queue.length && this.running) {
-      if (this.positions.length >= s.maxPositions) break;
-      if (-this.state.dayPnl >= s.dailyLossLimitSol) { this.stop('perte max du jour atteinte'); break; }
-      const batch = queue.splice(0, par);
-      const tc = Date.now();
-      const checks = await Promise.all(batch.map(c =>
-        safetyCheck({ pair: c.pair, s, rpc: this.rpc, tokenInfo, rugcheck: rugcheckSummary }).catch(e => ({ pass: false, definitive: false, fails: [e.message], reasons: [], sources: [] }))));
-      this.stats.checkMs = Math.round((Date.now() - tc) / batch.length);
-      for (let i = 0; i < batch.length; i++) {
-        if (!this.running || this.positions.length >= s.maxPositions) break;
-        await this.tryEnter(batch[i], sol, checks[i]);
+    if (discoveredNow || candidates.length) this.log(`Scan : ${this.discovered ?? tokens.size} tokens découverts sur ${this.lastScan.chains} chaîne${this.lastScan.chains > 1 ? 's' : ''}, ${due.length} analysés, ${passed} passent les filtres, ${candidates.length} candidat${candidates.length > 1 ? 's' : ''}`, 'info', 'dex');
+    candidates.sort((a, b) => ((b.brain?.score ?? b.m.score) + (b.m.ageMin <= 5 ? 5 : 0)) - ((a.brain?.score ?? a.m.score) + (a.m.ageMin <= 5 ? 5 : 0))); // les meilleurs d'abord, à égalité le plus frais
+    let started = 0;
+    const gate = this.checkGate();
+    if (!gate.pass) for (const c of candidates) this.pushRadar({ mint: c.mint, pair: c.pair, src: c.src, ...c.m, fails: [...c.m.fails, ...gate.blocks], stage: 'garde-fou ⛔' });
+    const maxEntries = Math.max(1, Number(s.maxEntriesPerScan) || 2);
+
+    // Plusieurs tokens analysés ET achetés en même temps (sans attendre la fin du scan suivant).
+    for (const c of candidates) {
+      if (!this.running) break;
+      if (-this.state.dayPnl >= s.dailyLossLimitSol) { this.onAlert('dayloss', 'Perte max du jour atteinte', 'Le bot est arrêté'); this.stop('perte max du jour atteinte'); break; }
+      const room = s.maxPositions - this.positions.length - this.opening.size;
+      if (room <= 0 || this.analyzing.size >= room + 3) break; // quelques analyses d'avance : certaines seront rejetées
+      if (this.positions.some(p => p.mint === c.mint) || this.analyzing.has(c.mint) || this.opening.has(c.mint)) continue;
+      if (!gate.pass) break; // PASS/BLOCK : aucune nouvelle entrée tant qu'une limite est dépassée
+      if (started >= maxEntries) break; // il choisit les meilleurs du cycle ; les autres seront réévalués au prochain
+      if (brain) { // plusieurs entrées partent en parallèle : on revérifie la diversification avec l'état du moment
+        const d = decide(c, brain, this.liveBrain());
+        if (d.skip) { this.pushRadar({ mint: c.mint, pair: c.pair, src: c.src, ...c.m, fails: [...c.m.fails, d.skip], stage: 'cerveau ✗' }); continue; }
+        c.brain = d;
       }
+      started++;
+      this.analyzing.add(c.mint);
+      this.analyzingKeys.set(c.mint, { chain: c.pair.chainId || 'solana', key: `${c.pair.chainId || 'solana'}:${String(c.pair.baseToken.symbol).toLowerCase()}` });
+      this.tryEnter(c, sol)
+        .catch(e => this.log(`Analyse ${c.pair.baseToken.symbol} : ${e.message}`, 'err'))
+        .finally(() => { this.analyzing.delete(c.mint); this.analyzingKeys.delete(c.mint); this.onUpdate(); });
     }
   }
 
-  async tryEnter({ mint, pair, m }, solUsdPrice, preChecked = null) {
+  /** Garde-fou de risque : PASS/BLOCK avant tout nouvel achat. Prévient (alerte) quand l'état change. */
+  checkGate() {
+    const invested = this.positions.reduce((a, p) => a + (p.solIn - (p.solOut || 0)), 0) + this.reservedSol;
+    const g = riskGate({ trades: this.state.trades.filter(x => x.mode === this.s.mode), investedSol: invested, equity: this.equityNow() ?? this.balance ?? 0, dayPnl: this.state.dayPnl || 0, s: this.s });
+    const was = this.gate.pass;
+    this.gate = g;
+    if (was && !g.pass) { this.log(`⛔ Garde-fou : entrées suspendues — ${g.blocks.join(' · ')}`, 'warn'); this.onAlert('block', 'Garde-fou : achats suspendus', g.blocks.join(' · ')); }
+    else if (!was && g.pass) { this.log('✅ Garde-fou : entrées reprises', 'ok'); this.onAlert('resume', 'Garde-fou : achats repris', ''); }
+    return g;
+  }
+
+  /** Vérification anti-rug avec cache 90 s : le résultat est partagé entre la pré-vérification et l'achat. */
+  safetyFor(mint, pair) {
+    const c = this.safetyCache.get(mint);
+    if (c && Date.now() - c.t < 90_000) return c.p;
+    const s = this.s;
+    const p = (pair.chainId && pair.chainId !== 'solana'
+      ? evmSafetyCheck({ pair, s })
+      : safetyCheck({ pair, s, rpc: this.rpc, tokenInfo, rugcheck: rugcheckSummary }));
+    this.safetyCache.set(mint, { t: Date.now(), p });
+    p.then(r => { if (!r.pass && !r.definitive) this.safetyCache.delete(mint); }, () => this.safetyCache.delete(mint)); // échec temporaire : on réessaiera
+    if (this.safetyCache.size > 120) this.safetyCache.delete(this.safetyCache.keys().next().value);
+    return p;
+  }
+
+  prewarmSafety(mint, pair) {
+    if (this.s.mode === 'live' && pair.chainId && pair.chainId !== 'solana') return;
+    this.safetyFor(mint, pair).catch(() => {});
+  }
+
+  async tryEnter({ mint, pair, m, brain, src, feat }, solUsdPrice) {
     const s = this.s;
     const sym = pair.baseToken.symbol;
-    const sc = preChecked || await safetyCheck({ pair, s, rpc: this.rpc, tokenInfo, rugcheck: rugcheckSummary });
+    // Le bot décide du prix : gain possible vs risque (calcul local, avant les appels réseau anti-rug).
+    const plan = s.autoPrice !== false ? planTrade(pair, m, s) : null;
+    const retry = (stage, msg, wait) => {
+      if (this.watch.get(mint)) this.watch.get(mint).nextCheck = Date.now() + wait;
+      this.pushRadar({ mint, pair, ...m, fails: [...m.fails, msg], stage });
+      this.log(`✗ ${sym} : ${msg}`, 'info');
+    };
+    if (plan && !plan.ok) return retry('gain/risque insuffisant', `${plan.why} < ${s.minRewardRisk}`, 20_000);
+    const tc = Date.now();
+    const sc = await this.safetyFor(mint, pair);
     this.stats.checked++;
+    this.stats.checkMs = Date.now() - tc;
     if (sc.rugcheck) this.log(`${sc.rugcheck.pass ? '✓' : '✗'} ${sym} : ${sc.rugcheck.label}`, sc.rugcheck.pass ? 'ok' : 'warn', 'rug');
     if (!sc.pass) {
       this.stats.rejected++;
@@ -211,27 +353,60 @@ export class Engine {
       this.log(`✗ ${sym} ${sc.definitive ? 'rejeté' : 'mis en attente'} : ${sc.fails.join(', ')}`, sc.definitive ? 'info' : 'warn');
       return;
     }
+    // Le prix a pu bouger pendant les vérifications anti-rug : le bot rachète au prix du moment, pas à l'ancien.
+    let buyPair = pair;
+    let buyPrice = priceInSol(pair, solUsdPrice);
+    const balP = Promise.resolve(this.trader.balance()); // lecture du solde en parallèle du prix frais
+    balP.catch(() => {});
+    if (plan) {
+      const fresh = await fetchPairs([mint], { ttlMs: 0 }).then(r => r.get(mint)).catch(() => null);
+      const p = fresh ? priceInSol(fresh, solUsdPrice) : 0;
+      if (p > 0) {
+        const move = (p / buyPrice - 1) * 100;
+        if (move > plan.maxChasePct) return retry('prix déjà parti', `prix +${move.toFixed(1)}% depuis l'analyse (max accepté +${plan.maxChasePct}%) — j'attends un repli`, 10_000);
+        if (move < -12) return retry('chute en cours', `prix ${move.toFixed(1)}% depuis l'analyse — je n'achète pas un token qui chute`, 20_000);
+        buyPair = fresh; buyPrice = p;
+      }
+    }
     this.pushRadar({ mint, pair, ...m, reasons: [...m.reasons, ...sc.reasons], stage: 'acheté' });
-    const bal = await this.trader.balance();
+    const bal = await balP;
     this.balance = bal;
-    if (bal - s.reserveSol < s.tradeSol) {
-      this.log(`Fonds insuffisants (${bal.toFixed(3)} SOL) — alimente le wallet depuis Phantom`, 'warn', 'phantom');
+    // Vérification + réservation dans le même instant : plusieurs achats en parallèle ne dépassent ni les places ni le solde.
+    if (this.positions.length + this.opening.size >= s.maxPositions) return;
+    // Le bot décide de la mise : conviction, gain/risque, liquidité, capital disponible.
+    const avail = bal - s.reserveSol - this.reservedSol;
+    const sizing = s.sizeAuto !== false
+      ? sizeTrade({ plan, m, pair: buyPair, solUsd: solUsdPrice, avail, equity: (this.equityNow() ?? bal), s, mult: brain?.sizeMult ?? 1 })
+      : { sol: avail >= s.tradeSol ? s.tradeSol : 0, why: [] };
+    const size = sizing.sol;
+    if (!(size > 0)) {
+      this.log(`Fonds insuffisants (${bal.toFixed(3)} SOL, ${this.reservedSol.toFixed(3)} engagés) — alimente le wallet depuis Phantom`, 'warn', 'phantom');
       if (this.watch.get(mint)) this.watch.get(mint).nextCheck = Date.now() + 30_000;
       return;
     }
-    this.log(`→ Achat ${sym} score ${m.score} · anti-rug ${sc.sources.join('+') || '—'} (${[...m.reasons, ...sc.reasons].join(' · ')})`, 'ok');
-    await this.openPosition(pair, priceInSol(pair, solUsdPrice), sc.decimals);
+    this.opening.add(mint);
+    this.reservedSol += size;
+    try {
+      this.log(`→ Snipe ${sym} (${pair.chainId || 'solana'}) ${size} SOL [${sizing.why.join(' · ')}] score ${m.score}${brain?.notes?.length ? ` · 🧠 ${brain.notes.join(' · ')}` : ''}${plan ? ` · ${plan.why} · cible +${plan.tp2Pct}% / stop −${plan.stopPct}%` : ''} · anti-rug ${sc.sources.join('+') || '—'} (${[...m.reasons, ...sc.reasons].join(' · ')})`, 'ok');
+      this.funnel.bought++;
+      await this.openPosition(buyPair, buyPrice, sc.decimals, size, plan, { score: m.score, src: src ?? this.watch.get(mint)?.src, feat });
+    } finally {
+      this.opening.delete(mint);
+      this.reservedSol = Math.max(0, this.reservedSol - size);
+    }
   }
 
   /** Achat manuel depuis l'onglet Marché (mêmes sorties automatiques ensuite). */
   async manualBuy(pair, sol = this.s.tradeSol) {
     if (!this.trader) throw new Error(this.s.mode === 'live' ? 'Déverrouille le wallet (onglet Wallet)' : 'Simulation indisponible');
     const mint = pair.baseToken.address;
+    if (this.s.mode === 'live' && pair.chainId && pair.chainId !== 'solana') throw new Error('Trading réel : Solana seulement (passe en simulation pour cette chaîne)');
     if (this.positions.some(p => p.mint === mint) || this.busy.has(mint)) throw new Error('Position déjà ouverte sur ce token');
     const bal = await this.trader.balance();
     if (bal - this.s.reserveSol < sol) throw new Error(`Fonds insuffisants (${bal.toFixed(3)} SOL)`);
     this.log(`→ Achat manuel ${pair.baseToken.symbol} : ${sol} SOL`, 'ok');
-    const ok = await this.openPosition(pair, priceInSol(pair, await solUsd()), null, sol);
+    const plan = this.s.autoPrice !== false ? planTrade(pair, marketCheck(pair, this.s), this.s) : null;
+    const ok = await this.openPosition(pair, priceInSol(pair, await solUsd()), null, sol, plan);
     if (!ok) throw new Error('Achat échoué (voir les actions)');
   }
 
@@ -242,7 +417,7 @@ export class Engine {
     return 6; // pump.fun et la plupart des memecoins Solana
   }
 
-  async openPosition(pair, price, decimals, sol = this.s.tradeSol) {
+  async openPosition(pair, price, decimals, sol = this.s.tradeSol, plan = null, meta = {}) {
     const s = this.s;
     const mint = pair.baseToken.address;
     const sym = pair.baseToken.symbol;
@@ -255,13 +430,13 @@ export class Engine {
       const units = s.mode === 'live' ? Number(r.tokenRaw) / 10 ** decimals : r.tokenRaw;
       const entryPrice = sol / units; // inclut slippage et frais réels
       const pos = {
-        id: Date.now().toString(36), mode: s.mode, open: true, mint, sym,
+        id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), mode: s.mode, open: true, mint, sym, chain: pair.chainId || 'solana',
         name: pair.baseToken.name, url: pair.url, pairAddress: pair.pairAddress, dexId: pair.dexId,
         decimals, units, solIn: sol, solOut: 0, entryPrice, peakPrice: entryPrice,
         lastPrice: price, entryLiq: pair.liquidity?.usd || null, openedAt: Date.now(), tp1Done: false,
-        buySig: r.sig, sells: [],
+        buySig: r.sig, sells: [], plan, score: meta.score ?? null, src: meta.src ?? null, feat: meta.feat ?? null,
+        theme: this.radar.find(x => x.mint === mint)?.theme || null,
       };
-      pos.theme = this.radar.find(r => r.mint === mint)?.theme || null;
       this.state.positions.push(pos);
       this.stats.bought++;
       this.blacklist.add(mint); this.watch.delete(mint);
@@ -284,9 +459,10 @@ export class Engine {
   async monitor() {
     const open = this.positions;
     if (!open.length) return;
-    const pairs = await fetchPairs(open.map(p => p.mint));
+    const pairs = await fetchPairs(open.map(p => p.mint), { ttlMs: 1000 });
     const sol = await solUsd();
     this.dexTicks = (this.dexTicks || 0) + 1;
+    const exits = [];
     for (const pos of open) {
       const pair = pairs.get(pos.mint);
       if (!pair || this.busy.has(pos.mint)) continue;
@@ -298,8 +474,11 @@ export class Engine {
       const d = exitDecision(pos, pair, price, this.s);
       pos.lastPrice = price;
       pos.liq = pair.liquidity?.usd ?? null;
-      if (d) await this.exit(pos, d, price);
+      if (d) exits.push(this.exit(pos, d, price)); // toutes les ventes partent en même temps
     }
+    await Promise.allSettled(exits);
+    this.lastTick = Date.now();
+    this.recordEquity();
     this.save();
   }
 
@@ -335,19 +514,19 @@ export class Engine {
     this.state.trades = this.state.trades.slice(0, 300);
     this.state.positions = this.state.positions.filter(p => p !== pos);
     this.log(`Position ${pos.sym} fermée : ${pos.pnlSol >= 0 ? '+' : ''}${pos.pnlSol.toFixed(4)} SOL (${reason})`, pos.pnlSol >= 0 ? 'ok' : 'warn');
-    if (-this.state.dayPnl >= this.s.dailyLossLimitSol && this.running) this.stop('perte max du jour atteinte');
+    if (-this.state.dayPnl >= this.s.dailyLossLimitSol && this.running) { this.onAlert('dayloss', 'Perte max du jour atteinte', 'Le bot est arrêté'); this.stop('perte max du jour atteinte'); }
   }
 
   async panicSellAll() {
     const sol = await solUsd();
     const pairs = await fetchPairs(this.positions.map(p => p.mint)).catch(() => new Map());
-    for (const pos of this.positions) {
+    await Promise.allSettled(this.positions.map(pos => {
       const pair = pairs.get(pos.mint);
-      await this.exit(pos, { pct: 100, reason: 'vente manuelle', urgent: true }, pair ? priceInSol(pair, sol) : pos.lastPrice);
-    }
+      return this.exit(pos, { pct: 100, reason: 'vente manuelle', urgent: true }, pair ? priceInSol(pair, sol) : pos.lastPrice);
+    }));
   }
 
   pushRadar(entry) {
-    this.radar = [{ ...entry, t: Date.now() }, ...this.radar.filter(r => r.mint !== entry.mint)].slice(0, 60);
+    this.radar = [{ ...entry, t: Date.now() }, ...this.radar.filter(r => r.mint !== entry.mint)].slice(0, Number(this.s.radarMax) || 60);
   }
 }
