@@ -86,3 +86,16 @@ test('plafond d’entrées par cycle : seulement les meilleurs sont achetés', a
   assert.ok(e.positions.length <= 1, `positions ${e.positions.length}`);
   e.running = false; e.dispose();
 });
+
+test('vitesse : la découverte est espacée, l’anti-rug est préparé pendant l’attente de confirmation', async () => {
+  store.clear();
+  const e = new Engine({ settings: { ...DEFAULTS, useRugcheck: false, useGecko: false, maxPositions: 8, maxPerChainPct: 100, maxEntriesPerScan: 10 } });
+  e.running = true;
+  await e.scan();
+  const d1 = e.lastDiscover;
+  assert.ok(e.safetyCache.size > 0, 'anti-rug lancé pendant la confirmation');
+  await e.scan();
+  assert.equal(e.lastDiscover, d1, 'pas de nouvelle découverte avant discoverSec');
+  assert.ok(e.watch.size > 0, 'les tokens suivis restent analysés');
+  e.running = false; e.dispose();
+});

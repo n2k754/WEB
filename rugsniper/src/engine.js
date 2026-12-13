@@ -46,6 +46,7 @@ export class Engine {
     this.running = false;
     this.busy = new Set();
     this.funnel = { analysed: 0, filtered: 0, quality: 0, timing: 0, brain: 0, bought: 0 }; // entonnoir de décision (cumulé)
+    this.safetyCache = new Map(); // mint -> { t, p } vérifications anti-rug déjà lancées
     this.analyzing = new Set();  // tokens en cours d'analyse (plusieurs en parallèle)
     this.analyzingKeys = new Map(); // mint -> { chain, key } pour la diversification pendant l'analyse
     this.opening = new Set();    // tokens validés, achat en cours
@@ -96,7 +97,7 @@ export class Engine {
     if (this.state.day !== today()) { this.state.day = today(); this.state.dayPnl = 0; }
     this.running = true;
     this.log(`Bot démarré (${this.s.mode === 'live' ? 'RÉEL' : 'simulation'})`, 'ok');
-    this.loop('scan', () => this.scan(), Math.max(3, Number(this.s.scanSec) || 4) * 1000, () => this.running);
+    this.loop('scan', () => this.scan(), Math.max(1.5, Number(this.s.scanSec) || 2) * 1000, () => this.running);
     this.ensureMonitor();
     await this.refreshBalance();
   }
@@ -113,7 +114,7 @@ export class Engine {
   /** Surveillance des positions : tourne tant qu'il y a des positions, que le bot soit actif ou non. */
   ensureMonitor() {
     if (this.timers.monitor || !this.trader || !this.positions.length) return;
-    this.loop('monitor', () => this.monitor(), Math.max(2, Number(this.s.pollSec) || 2) * 1000, () => this.positions.length > 0);
+    this.loop('monitor', () => this.monitor(), Math.max(1, Number(this.s.pollSec) || 1) * 1000, () => this.positions.length > 0);
   }
 
   get monitoring() { return !!this.timers.monitor; }
@@ -184,8 +185,17 @@ export class Engine {
     const s = this.s;
     const t0 = Date.now();
     this.recordEquity();
-    const { tokens, errors } = await discoverTokens({ useGecko: s.useGecko });
-    errors.forEach(e => this.log(`Source indisponible — ${e}`, 'warn', 'dex'));
+    // Découverte espacée (les sources n'émettent pas plus vite) ; l'analyse des tokens suivis, elle, tourne à chaque cycle.
+    let tokens = new Map();
+    let discoveredNow = false;
+    if (Date.now() - (this.lastDiscover || 0) >= (Number(s.discoverSec) || 5) * 1000) {
+      this.lastDiscover = Date.now();
+      discoveredNow = true;
+      const r = await discoverTokens({ useGecko: s.useGecko });
+      tokens = r.tokens;
+      this.discovered = tokens.size;
+      r.errors.forEach(e => this.log(`Source indisponible — ${e}`, 'warn', 'dex'));
+    }
     const now = Date.now();
     for (const [mint, info] of tokens) {
       if (!this.watch.has(mint) && !this.blacklist.has(mint)) this.watch.set(mint, { src: info.src, chain: info.chain, firstSeen: now, nextCheck: 0 });
@@ -195,10 +205,10 @@ export class Engine {
     while (this.watch.size > 300) this.watch.delete(this.watch.keys().next().value);
 
     const due = [...this.watch].filter(([, w]) => w.nextCheck <= now).map(([m]) => m).slice(0, 150);
-    this.lastScan = { t: now, discovered: tokens.size, watching: this.watch.size, chains: new Set([...this.watch.values()].map(w => w.chain)).size, ms: Date.now() - t0 };
+    this.lastScan = { t: now, discovered: this.discovered ?? tokens.size, watching: this.watch.size, chains: new Set([...this.watch.values()].map(w => w.chain)).size, ms: Date.now() - t0 };
     if (!due.length) return;
 
-    const [pairs, sol] = await Promise.all([fetchPairs(due), solUsd()]);
+    const [pairs, sol] = await Promise.all([fetchPairs(due, { ttlMs: 1000 }), solUsd()]);
     this.lastScan.ms = Date.now() - t0; // découverte + prix : durée totale d'un cycle d'analyse
     const candidates = [];
     const brain = s.brainOn !== false ? this.brainCtx() : null;
@@ -225,11 +235,12 @@ export class Engine {
       }
       // 2) timing : confirmation sur plusieurs observations, pas d'achat sur un pic ni sur un token qui retombe
       const tm = timingDecision(w.hist, { s, pump: pair.dexId === 'pumpfun' }, now);
+      if (tm.action === 'wait' && m0.score >= s.minScore - 5) this.prewarmSafety(mint, pair); // l'anti-rug se fait pendant l'attente : l'achat sera instantané
       if (tm.action !== 'buy') {
         const wait = tm.action === 'wait';
         if (!wait) this.funnel.timing++;
         this.pushRadar({ mint, pair, src: w.src, ...m0, reasons: [...m0.reasons, ...q.reasons], fails: wait ? m0.fails : [...m0.fails, tm.reason], stage: wait ? (/repli/.test(tm.reason) ? 'attend un repli' : 'confirmation') : 'timing ✗' });
-        w.nextCheck = now + (wait ? 4_000 : 12_000); continue;
+        w.nextCheck = now + (wait ? 2_500 : 12_000); continue;
       }
       const feat = featOf(pair, m0);
       const m = { ...m0, score: Math.max(0, Math.min(100, m0.score + q.adjust + tm.adjust)), reasons: [...m0.reasons, ...q.reasons, ...(tm.note ? [tm.note] : [])] };
@@ -242,7 +253,7 @@ export class Engine {
       else w.nextCheck = now + retryIn;
     }
 
-    this.log(`Scan : ${tokens.size} tokens découverts sur ${this.lastScan.chains} chaîne${this.lastScan.chains > 1 ? 's' : ''}, ${due.length} analysés, ${passed} passent les filtres, ${candidates.length} candidat${candidates.length > 1 ? 's' : ''}`, 'info', 'dex');
+    if (discoveredNow || candidates.length) this.log(`Scan : ${this.discovered ?? tokens.size} tokens découverts sur ${this.lastScan.chains} chaîne${this.lastScan.chains > 1 ? 's' : ''}, ${due.length} analysés, ${passed} passent les filtres, ${candidates.length} candidat${candidates.length > 1 ? 's' : ''}`, 'info', 'dex');
     candidates.sort((a, b) => ((b.brain?.score ?? b.m.score) + (b.m.ageMin <= 5 ? 5 : 0)) - ((a.brain?.score ?? a.m.score) + (a.m.ageMin <= 5 ? 5 : 0))); // les meilleurs d'abord, à égalité le plus frais
     let started = 0;
     const maxEntries = Math.max(1, Number(s.maxEntriesPerScan) || 2);
@@ -269,6 +280,25 @@ export class Engine {
     }
   }
 
+  /** Vérification anti-rug avec cache 90 s : le résultat est partagé entre la pré-vérification et l'achat. */
+  safetyFor(mint, pair) {
+    const c = this.safetyCache.get(mint);
+    if (c && Date.now() - c.t < 90_000) return c.p;
+    const s = this.s;
+    const p = (pair.chainId && pair.chainId !== 'solana'
+      ? evmSafetyCheck({ pair, s })
+      : safetyCheck({ pair, s, rpc: this.rpc, tokenInfo, rugcheck: rugcheckSummary }));
+    this.safetyCache.set(mint, { t: Date.now(), p });
+    p.then(r => { if (!r.pass && !r.definitive) this.safetyCache.delete(mint); }, () => this.safetyCache.delete(mint)); // échec temporaire : on réessaiera
+    if (this.safetyCache.size > 120) this.safetyCache.delete(this.safetyCache.keys().next().value);
+    return p;
+  }
+
+  prewarmSafety(mint, pair) {
+    if (this.s.mode === 'live' && pair.chainId && pair.chainId !== 'solana') return;
+    this.safetyFor(mint, pair).catch(() => {});
+  }
+
   async tryEnter({ mint, pair, m, brain, src, feat }, solUsdPrice) {
     const s = this.s;
     const sym = pair.baseToken.symbol;
@@ -280,9 +310,7 @@ export class Engine {
       this.log(`✗ ${sym} : ${msg}`, 'info');
     };
     if (plan && !plan.ok) return retry('gain/risque insuffisant', `${plan.why} < ${s.minRewardRisk}`, 20_000);
-    const sc = pair.chainId && pair.chainId !== 'solana'
-      ? await evmSafetyCheck({ pair, s })
-      : await safetyCheck({ pair, s, rpc: this.rpc, tokenInfo, rugcheck: rugcheckSummary });
+    const sc = await this.safetyFor(mint, pair);
     if (sc.rugcheck) this.log(`${sc.rugcheck.pass ? '✓' : '✗'} ${sym} : ${sc.rugcheck.label}`, sc.rugcheck.pass ? 'ok' : 'warn', 'rug');
     if (!sc.pass) {
       if (sc.definitive) { this.blacklist.add(mint); this.watch.delete(mint); }
@@ -294,6 +322,8 @@ export class Engine {
     // Le prix a pu bouger pendant les vérifications anti-rug : le bot rachète au prix du moment, pas à l'ancien.
     let buyPair = pair;
     let buyPrice = priceInSol(pair, solUsdPrice);
+    const balP = Promise.resolve(this.trader.balance()); // lecture du solde en parallèle du prix frais
+    balP.catch(() => {});
     if (plan) {
       const fresh = await fetchPairs([mint], { ttlMs: 0 }).then(r => r.get(mint)).catch(() => null);
       const p = fresh ? priceInSol(fresh, solUsdPrice) : 0;
@@ -305,7 +335,7 @@ export class Engine {
       }
     }
     this.pushRadar({ mint, pair, ...m, reasons: [...m.reasons, ...sc.reasons], stage: 'acheté' });
-    const bal = await this.trader.balance();
+    const bal = await balP;
     this.balance = bal;
     // Vérification + réservation dans le même instant : plusieurs achats en parallèle ne dépassent ni les places ni le solde.
     if (this.positions.length + this.opening.size >= s.maxPositions) return;

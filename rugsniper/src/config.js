@@ -18,7 +18,7 @@ export const chainLabel = id => CHAINS.find(c => c.id === id)?.label || id;
 
 export const DEFAULTS = {
   // --- Mode ---
-  settingsVersion: 7,
+  settingsVersion: 8,
   autoStart: true,            // le bot démarre tout seul à l'ouverture de l'app
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
   signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
@@ -36,8 +36,9 @@ export const DEFAULTS = {
   chain_arbitrum: true, chain_polygon: true, chain_avalanche: true, chain_optimism: true,
 
   // --- Cadence ---
-  scanSec: 4,                 // scan des nouveaux tokens (sniping : plus c'est rapide, plus on entre tôt)
-  pollSec: 2,                 // suivi des positions ouvertes (prix en quasi temps réel)
+  scanSec: 2,                 // analyse des tokens suivis (sniping : plus c'est rapide, plus on entre tôt)
+  discoverSec: 5,             // recherche de nouveaux tokens (les sources ne publient pas plus vite)
+  pollSec: 1,                 // suivi des positions ouvertes (prix en quasi temps réel)
 
   // --- Taille / risque ---
   tradeSol: 0.05,             // mise de BASE : le bot l'ajuste à chaque token (conviction, risque, liquidité)
@@ -109,6 +110,7 @@ const MIGRATIONS = {
   3: { scanSec: [10, 6], ageMinMin: [1, 0], ageMaxMin: [60, 30] },
   4: { scanSec: [6, 4], maxPositions: [3, 8] },
   5: { pollSec: [3, 2] },
+  8: { scanSec: [4, 2], pollSec: [2, 1] },
   7: { minScore: [55, 62], minRewardRisk: [2, 2.5] },
 };
 
@@ -140,8 +142,9 @@ export const FIELDS = [
     ['rpcUrl', 'RPC Solana (Helius/QuickNode conseillé)', 'text'],
     ['jupiterBase', 'API Jupiter de secours (v1)', 'text'],
     ['useGecko', 'Source « nouveaux pools » GeckoTerminal', 'bool'],
-    ['scanSec', 'Scan toutes les (s, min 3)', 'num'],
-    ['pollSec', 'Suivi positions toutes les (s, min 2)', 'num'],
+    ['scanSec', 'Analyse des tokens toutes les (s, min 1,5)', 'num'],
+    ['discoverSec', 'Recherche de nouveaux tokens toutes les (s)', 'num'],
+    ['pollSec', 'Suivi positions toutes les (s, min 1)', 'num'],
   ]],
   ['Taille & risque', [
     ['paperStartSol', 'Capital simulation (SOL)', 'num'],

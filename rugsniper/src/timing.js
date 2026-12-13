@@ -22,7 +22,7 @@ export function timingDecision(hist, { s, pump = false }, now = Date.now()) {
   const h = hist || [];
   if (h.length < need) return { action: 'wait', adjust: 0, reason: `confirmation ${h.length}/${need}` };
   const last = h[h.length - 1];
-  if (last.t - h[Math.max(0, h.length - need)].t < 3000 && h.length < need + 1) return { action: 'wait', adjust: 0, reason: 'confirmation en cours' };
+  if (last.t - h[Math.max(0, h.length - need)].t < 2500 && h.length < need + 1) return { action: 'wait', adjust: 0, reason: 'confirmation en cours' };
 
   const recent = h.filter(x => now - x.t <= 60_000);
   const win = recent.length >= 2 ? recent : h.slice(-2);

@@ -77,7 +77,7 @@ test('réglages migrés vers le sniping sans écraser les choix de l’utilisate
   globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
   store.set('rs.settings.v1', JSON.stringify({ settingsVersion: 2, scanSec: 10, ageMaxMin: 90, ageMinMin: 1 }));
   const s = loadSettings();
-  assert.equal(s.scanSec, 4); assert.equal(s.ageMinMin, 0);
+  assert.equal(s.scanSec, 2); assert.equal(s.ageMinMin, 0);
   assert.equal(s.ageMaxMin, 90); // réglé par l'utilisateur : conservé
   assert.equal(s.autoPrice, true);
 });
