@@ -21,9 +21,12 @@ export function minStakeSol(s, chain = 'solana') {
  * Petit capital → peu de positions, mais des mises qui couvrent les frais ; gros capital → jusqu'à maxPositions.
  */
 export function capitalSlots(equity, s) {
-  const max = Math.max(1, Number(s.maxPositions) || 1);
-  if (s.autoSlots === false || !(equity > 0)) return max;
-  const investable = Math.max(0, equity - (Number(s.reserveSol) || 0)) * (Number(s.maxExposurePct) || 70) / 100;
+  // Garde-fous désactivés : pas de plafond de positions ni d'exposition, seul l'argent disponible compte.
+  const free = s.riskLimits === false;
+  const fallback = Math.max(1, Number(s.maxPositions) || 1);
+  if (!(equity > 0)) return fallback;
+  if (s.autoSlots === false && !free) return fallback;
+  const investable = Math.max(0, equity - (Number(s.reserveSol) || 0)) * (free ? 100 : Number(s.maxExposurePct) || 70) / 100;
   const stake = Math.max(minStakeSol(s), Number(s.tradeSol) || 0.05);
-  return Math.max(1, Math.min(max, Math.floor(investable / stake)));
+  return Math.max(1, Math.min(free ? Infinity : fallback, Math.floor(investable / stake)));
 }

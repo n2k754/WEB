@@ -5,7 +5,7 @@ import { goLiveCheck, netPnl, GOLIVE_MIN_TRADES } from '../src/golive.js';
 import { DEFAULTS } from '../src/config.js';
 import { txFeeSol, ACCOUNT_RENT_SOL } from '../src/costs.js';
 
-const s = { ...DEFAULTS, paperStartSol: 0.43, dailyLossLimitSol: 0.1, maxTradePct: 25, maxLossStreak: 5 };
+const s = { ...DEFAULTS, riskLimits: true, paperStartSol: 0.43, dailyLossLimitSol: 0.1, maxTradePct: 25, maxLossStreak: 5 };
 // trades les plus récents d'abord, comme engine.state.trades
 const mk = pnls => pnls.map((p, i) => ({ pnlSol: p, closedAt: 1000 + (pnls.length - i), chain: 'solana' }));
 const ok = (g, k) => g.checks.find(c => c.k === k).ok;
@@ -47,4 +47,9 @@ test('garde-fous trop larges pour 25 $ et capital trop petit', () => {
   assert.equal(ok(g, 'Garde-fous'), false, '0,3 SOL de perte/jour sur 0,43 SOL, c’est trop');
   const tiny = goLiveCheck({ trades: mk(Array(30).fill(0.01)), s, liveSol: 0.002 });
   assert.equal(ok(tiny, 'Capital réel'), false);
+});
+
+test('garde-fous désactivés : le contrôle avant le réel le signale', () => {
+  const g = goLiveCheck({ trades: [], s: { ...s, riskLimits: false }, liveSol: null });
+  assert.match(g.checks.find(c => c.k === 'Garde-fous').txt, /désactivés/);
 });

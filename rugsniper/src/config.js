@@ -66,6 +66,7 @@ export const DEFAULTS = {
   minScore: 62,               // score minimum (le bot l'ajuste selon le marché, ses résultats et le nombre de positions)
   confirmScans: 2,            // le bot attend N observations du prix avant d'acheter (0 = achat immédiat)
   maxH1Pct: 400,              // refuse un token déjà monté de plus de X % sur 1 h
+  riskLimits: false,          // garde-fous (perte max/jour, trades/jour, pause après pertes, plafonds de positions et d'exposition). false = aucune limite
   maxTradesPerDay: 40,        // garde-fou : nombre max de trades par jour
   maxLossStreak: 5,           // garde-fou : pause après N pertes d'affilée
   lossPauseMin: 20,           // durée de cette pause (min)
@@ -188,6 +189,7 @@ export const FIELDS = [
     ['reserveSol', 'Réserve frais (SOL)', 'num'],
     ['dailyLossLimitSol', 'Perte max / jour (SOL)', 'num'],
     ['maxLossTradePct', 'Perte max par trade (% du capital, si stop)', 'num'],
+    ['riskLimits', 'Garde-fous activés (décoché = trades illimités, aucune limite de pertes)', 'bool'],
     ['maxTradesPerDay', 'Garde-fou : trades max par jour', 'num'],
     ['maxLossStreak', 'Garde-fou : pause après N pertes d’affilée', 'num'],
     ['lossPauseMin', 'Durée de cette pause (min)', 'num'],

@@ -97,7 +97,7 @@ export class StockEngine {
       budgetUsd: n('stocksBudgetUsd', 25), maxLossUsd: n('stocksMaxLossUsd', 1), dailyLossUsd: n('stocksDailyLossUsd', 2), maxTrades: n('stocksMaxTrades', 3),
       minRR: n('stocksMinRR', 1), targetR: n('stocksTargetR', 2), cashBufferPct: n('stocksCashBufferPct', 10), maxPositionPct: n('stocksMaxPositionPct', 75),
       minLean: n('stocksMinLean', 0.05), minAvgR: n('stocksMinAvgR', 0.05), replays: Math.max(1000, Math.min(50000, n('stocksReplays', 10000))),
-      noBefore: s.stocksNoBefore, noAfter: s.stocksNoAfter, flatBy: s.stocksFlatBy, pdtGuard: !!s.stocksPdtGuard, blocked: [],
+      noBefore: s.stocksNoBefore, noAfter: s.stocksNoAfter, flatBy: s.stocksFlatBy, pdtGuard: !!s.stocksPdtGuard, blocked: [], limits: s.riskLimits !== false,
     };
   }
   get mode() { return this.s.stocksBroker === 'alpaca-live' || this.s.stocksBroker === 'alpaca-paper' ? this.s.stocksBroker : 'sim'; }

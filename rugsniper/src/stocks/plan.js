@@ -74,8 +74,10 @@ export function riskCheck(o, c, { status, day, openSymbols = new Set(), dayTrade
   if (!(o.stop > 0)) blocks.push('pas de stop');
   if (o.maxLoss > c.maxLossUsd + 0.005) blocks.push(`perte au stop ${o.maxLoss.toFixed(2)} $ > ${c.maxLossUsd} $`);
   if (o.rr < c.minRR - 1e-9) blocks.push(`gain/risque ${o.rr} < ${c.minRR}`);
-  if (day.riskUsed + o.maxLoss > c.dailyLossUsd + 0.005) blocks.push(`risque du jour ${(day.riskUsed + o.maxLoss).toFixed(2)} $ > ${c.dailyLossUsd} $`);
-  if (day.entries >= c.maxTrades) blocks.push(`${day.entries}/${c.maxTrades} trades aujourd’hui`);
+  if (c.limits !== false) {   // garde-fous journaliers (désactivables : trades illimités)
+    if (day.riskUsed + o.maxLoss > c.dailyLossUsd + 0.005) blocks.push(`risque du jour ${(day.riskUsed + o.maxLoss).toFixed(2)} $ > ${c.dailyLossUsd} $`);
+    if (day.entries >= c.maxTrades) blocks.push(`${day.entries}/${c.maxTrades} trades aujourd’hui`);
+  }
   if (!status.open) blocks.push(`marché fermé (${status.reason})`);
   const shift = closeMinOf(status.date) < 16 * 60 ? 180 : 0; // fermeture anticipée : la fenêtre finit 3 h plus tôt
   const from = parseHHMM(c.noBefore), to = parseHHMM(c.noAfter);

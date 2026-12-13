@@ -10,6 +10,12 @@ export function riskGate({ trades, investedSol = 0, equity = 0, dayPnl = 0, s, n
   const blocks = [];
   const t0 = startOfDay(now);
   const today = trades.filter(x => (x.closedAt || 0) >= t0);
+  // Garde-fous désactivés (choix de l'utilisateur) : aucune limite de pertes, de trades ni d'exposition.
+  if (s.riskLimits === false) {
+    let streak = 0;
+    for (const x of trades) { if ((x.pnlSol ?? 0) < 0) streak++; else break; }
+    return { pass: true, blocks, off: true, info: { tradesToday: today.length, streak, exposurePct: equity > 0 ? (investedSol / equity) * 100 : 0 } };
+  }
 
   // 1. Perte maximale du jour
   const limit = Number(s.dailyLossLimitSol);

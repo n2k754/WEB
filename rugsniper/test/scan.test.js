@@ -33,7 +33,7 @@ globalThis.fetch = async url => {
 const { Engine } = await import('../src/engine.js');
 const CFG = await import('../src/config.js');
 // ces tests vérifient l'analyse multi-chaînes : toutes les chaînes activées (par défaut, seulement Solana)
-const DEFAULTS = { ...CFG.DEFAULTS, ...Object.fromEntries(CFG.CHAINS.map(c => [`chain_${c.id}`, true])) };
+const DEFAULTS = { ...CFG.DEFAULTS, riskLimits: true, ...Object.fromEntries(CFG.CHAINS.map(c => [`chain_${c.id}`, true])) };
 
 test('scan complet : plusieurs blockchains en même temps, plafond par chaîne, mises différentes', async () => {
   store.clear();
@@ -120,4 +120,21 @@ test('garde-fou : BLOCK → aucun achat et alerte envoyée, PASS → achats repr
   assert.ok(e.positions.length >= 1);
   assert.deepEqual(alerts, ['block', 'resume']);
   e.running = false; e.dispose();
+});
+
+test('garde-fous désactivés (par défaut) : pas de plafond de positions, de trades/jour ni de perte du jour', async () => {
+  store.clear();
+  const s = { ...DEFAULTS, riskLimits: false, useRugcheck: false, useGecko: false, maxPositions: 2, maxPerChainPct: 50, confirmScans: 0, maxTradesPerDay: 1, dailyLossLimitSol: 0.01 };
+  assert.equal(CFG.DEFAULTS.riskLimits, false);
+  const e = new Engine({ settings: s });
+  e.state.dayPnl = -0.5;                                             // bien au-delà de la « perte max du jour »
+  e.running = true;
+  try {
+    await e.scan();
+    for (let i = 0; i < 100 && e.analyzing.size; i++) await new Promise(r => setTimeout(r, 20));
+    assert.ok(e.running, 'le bot ne s’arrête pas sur la perte du jour');
+    assert.ok(e.positions.length > 2, `plus de positions que maxPositions : ${e.positions.length}`);
+    assert.equal(e.gate.pass, true);
+    assert.ok(!e.radar.some(r => r.stage === 'garde-fou ⛔'));
+  } finally { e.running = false; e.dispose(); }
 });

@@ -12,7 +12,7 @@ test('coûts : aller-retour = 2 transactions + dépôt du compte (Solana seuleme
 });
 
 test('nombre de positions selon le capital : 25 $ ≈ 0,43 SOL → quelques positions rentables, gros capital → max', () => {
-  const s = { ...DEFAULTS };
+  const s = { ...DEFAULTS, riskLimits: true };
   const small = capitalSlots(0.43, s);
   assert.ok(small >= 2 && small <= 5, `0,43 SOL → ${small}`);
   assert.equal(capitalSlots(0.06, s), 1);
@@ -49,4 +49,11 @@ test('fenêtre glissante : les vieux rangs sortent du classement', () => {
   book.add('b', 60, 120_000);
   assert.equal(book.size, 1);
   assert.equal(book.quantile(0.5), 60);
+});
+
+test('garde-fous désactivés : seul l’argent disponible limite le nombre de positions', () => {
+  const s = { ...DEFAULTS, riskLimits: false, tradeSol: 0.05, reserveSol: 0.03 };
+  assert.equal(capitalSlots(50, s), Math.floor((50 - 0.03) / Math.max(minStakeSol(s), 0.05)));   // bien plus que maxPositions
+  assert.ok(capitalSlots(50, s) > s.maxPositions);
+  assert.equal(capitalSlots(0.06, s), 1);
 });

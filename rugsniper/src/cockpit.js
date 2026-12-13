@@ -303,9 +303,10 @@ export function updateCockpit(engine, settings, { btc = null } = {}) {
   // garde-fous de risque (PASS / BLOCK)
   const g = engine.gate;
   const gEl = $('ck-gate');
-  gEl.textContent = g.pass ? 'PASS' : 'BLOCK'; gEl.className = 'pchip' + (g.pass ? ' ok' : ' cold');
+  gEl.textContent = g.off ? 'DÉSACTIVÉS' : g.pass ? 'PASS' : 'BLOCK'; gEl.className = 'pchip' + (g.pass ? ' ok' : ' cold');
   $('ck-gateinfo').innerHTML = (g.pass ? '' : g.blocks.map(b => `<div class="brnote mono tiny" style="color:${PINK}">⛔ ${esc(b)}</div>`).join('')) +
-    `<div class="brsub mono tiny muted">${g.info.tradesToday}/${settings.maxTradesPerDay} TRADES · SÉRIE DE PERTES ${g.info.streak}/${settings.maxLossStreak} · EXPOSITION ${g.info.exposurePct.toFixed(0)}%/${settings.maxExposurePct}%</div>`;
+    (g.off ? `<div class="brsub mono tiny muted">${g.info.tradesToday} TRADES AUJOURD'HUI · AUCUNE LIMITE · SÉRIE DE PERTES ${g.info.streak} · EXPOSITION ${g.info.exposurePct.toFixed(0)}%</div>` :
+    `<div class="brsub mono tiny muted">${g.info.tradesToday}/${settings.maxTradesPerDay} TRADES · SÉRIE DE PERTES ${g.info.streak}/${settings.maxLossStreak} · EXPOSITION ${g.info.exposurePct.toFixed(0)}%/${settings.maxExposurePct}%</div>`);
 
   // time machine : recalculée seulement quand un trade se termine (10 000 séquences ≈ quelques ms)
   const closed = engine.state.trades.filter(x => x.mode === settings.mode);

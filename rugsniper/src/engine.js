@@ -332,7 +332,7 @@ export class Engine {
     for (const { chain, key } of this.analyzingKeys.values()) { chainCounts[chain] = (chainCounts[chain] || 0) + 1; openSyms.add(key); }
     const s = this.s;
     const multi = s.mode !== 'live' && enabledChains().length > 1; // réel = Solana seulement : pas de plafond par chaîne
-    const maxPerChain = multi ? Math.max(2, Math.ceil(this.maxSlots() * (Number(s.maxPerChainPct) || 60) / 100)) : 0;
+    const maxPerChain = multi && s.riskLimits !== false ? Math.max(2, Math.ceil(this.maxSlots() * (Number(s.maxPerChainPct) || 60) / 100)) : 0;
     const openCount = this.positions.length + this.opening.size + this.analyzing.size;
     return { chainCounts, openSyms, maxPerChain, openCount };
   }
@@ -462,12 +462,12 @@ export class Engine {
     let started = 0;
     const gate = this.checkGate();
     if (!gate.pass) for (const c of candidates) this.pushRadar({ mint: c.mint, pair: c.pair, src: c.src, ...c.m, fails: [...c.m.fails, ...gate.blocks], stage: 'garde-fou ⛔' });
-    const maxEntries = Math.max(1, Number(s.maxEntriesPerScan) || 2);
+    const maxEntries = s.riskLimits === false ? Infinity : Math.max(1, Number(s.maxEntriesPerScan) || 2);
 
     // Plusieurs tokens analysés ET achetés en même temps (sans attendre la fin du scan suivant).
     for (const c of candidates) {
       if (!this.running) break;
-      if (-this.state.dayPnl >= s.dailyLossLimitSol) { this.onAlert('dayloss', 'Perte max du jour atteinte', 'Le bot est arrêté'); this.stop('perte max du jour atteinte'); break; }
+      if (s.riskLimits !== false && -this.state.dayPnl >= s.dailyLossLimitSol) { this.onAlert('dayloss', 'Perte max du jour atteinte', 'Le bot est arrêté'); this.stop('perte max du jour atteinte'); break; }
       const room = slots - this.positions.length - this.opening.size;
       if (room <= 0 || this.analyzing.size >= room + 3) break; // quelques analyses d'avance : certaines seront rejetées
       if (this.positions.some(p => p.mint === c.mint) || this.analyzing.has(c.mint) || this.opening.has(c.mint)) continue;
@@ -771,7 +771,7 @@ export class Engine {
     this.state.positions = this.state.positions.filter(p => p !== pos);
     if (!this.state.positions.some(p => p.open && p.mint === pos.mint)) this.pump?.release(pos.mint);
     this.log(`Position ${pos.sym} fermée : ${pos.pnlSol >= 0 ? '+' : ''}${pos.pnlSol.toFixed(4)} SOL (${reason})`, pos.pnlSol >= 0 ? 'ok' : 'warn');
-    if (-this.state.dayPnl >= this.s.dailyLossLimitSol && this.running) { this.onAlert('dayloss', 'Perte max du jour atteinte', 'Le bot est arrêté'); this.stop('perte max du jour atteinte'); }
+    if (this.s.riskLimits !== false && -this.state.dayPnl >= this.s.dailyLossLimitSol && this.running) { this.onAlert('dayloss', 'Perte max du jour atteinte', 'Le bot est arrêté'); this.stop('perte max du jour atteinte'); }
   }
 
   async panicSellAll() {

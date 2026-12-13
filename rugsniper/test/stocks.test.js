@@ -70,6 +70,10 @@ test('risque : limites du jour, fenêtre horaire, marché fermé', () => {
   assert.match(P.riskCheck(o, c, { status: M.marketStatus(at('09:40')), day }).blocks.join(), /avant 09:45/);
   assert.match(P.riskCheck(o, c, { status: M.marketStatus(at('10:16')), day: { ...day, riskUsed: 120 } }).blocks.join(), /risque du jour/);
   assert.match(P.riskCheck(o, c, { status: M.marketStatus(at('10:16', '2026-10-18')), day }).blocks.join(), /marché fermé/);
+  // garde-fous désactivés : plus de limite de risque du jour ni de nombre de trades (le reste demeure)
+  const free = { ...c, limits: false };
+  assert.equal(P.riskCheck(o, free, { status: M.marketStatus(at('10:16')), day: { ...day, riskUsed: 1000, entries: 50 } }).pass, true);
+  assert.match(P.riskCheck(o, free, { status: M.marketStatus(at('10:16', '2026-10-18')), day }).blocks.join(), /marché fermé/);
 });
 
 const yahooFetch = async () => ({ ok: true, status: 200, json: async () => TSLA });

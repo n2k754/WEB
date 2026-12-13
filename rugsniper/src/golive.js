@@ -50,7 +50,8 @@ export function goLiveCheck({ trades = [], s, liveSol = null }) {
   const cap = liveSol > 0 ? liveSol : start;
   const lim = Number(s.dailyLossLimitSol) || 0;
   const guards = lim > 0 && lim <= cap * 0.35 && (Number(s.maxTradePct) || 100) <= 30 && (Number(s.maxLossStreak) || 0) > 0;
-  add('Garde-fous', guards, `perte max/jour ${lim} SOL (≤ 35% de ${cap.toFixed(3)}), mise ≤ ${s.maxTradePct}%, pause après ${s.maxLossStreak || '∞'} pertes`);
+  if (s.riskLimits === false) add('Garde-fous', false, 'désactivés : trades illimités et aucune limite de pertes (ton choix, réactivables dans Réglages)');
+  else add('Garde-fous', guards, `perte max/jour ${lim} SOL (≤ 35% de ${cap.toFixed(3)}), mise ≤ ${s.maxTradePct}%, pause après ${s.maxLossStreak || '∞'} pertes`);
 
   // 7. Le capital réel permet au moins une mise rentable (frais ≤ maxFeePct)
   if (liveSol != null) {

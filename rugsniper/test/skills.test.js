@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { riskGate } from '../src/riskgate.js';
 import { timeMachine } from '../src/simulate.js';
 import { sizeTrade } from '../src/size.js';
-import { DEFAULTS } from '../src/config.js';
+import { DEFAULTS as CFG_DEFAULTS } from '../src/config.js';
+const DEFAULTS = { ...CFG_DEFAULTS, riskLimits: true };
 
 const NOW = new Date(); NOW.setHours(14, 0, 0, 0);
 const now = NOW.getTime();
