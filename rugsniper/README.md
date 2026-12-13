@@ -95,10 +95,35 @@ Sur Mac : double-clique `RugSniper-PC.command` (clic droit → Ouvrir la premiè
 
 Le serveur n’écoute que sur ton PC (127.0.0.1). Aucune autre machine ni aucun site web ne peut le piloter. Le wallet est chiffré dans `rugsniper/data/`. Garde ce dossier pour toi et sauvegarde ta clé privée.
 
+## Analyse technique « façon TradingView » et décisions logiques
+
+Avant chaque achat, le bot lit les **bougies 1 minute** du token (GeckoTerminal) et calcule les indicateurs de TradingView :
+- **EMA** rapide/lente : tendance ;
+- **VWAP** : prix moyen payé par le marché ;
+- **RSI** et **MACD** : élan ;
+- **volume** : qui pousse, acheteurs ou vendeurs.
+
+Comme la « note technique » de TradingView, chaque indicateur vote (▲ achat, • neutre, ▼ vente). La note va de −1 à +1 : *Vente forte → Achat fort*.
+
+- **Vetos**, jamais d’achat dans ces cas :
+  - dump en cours (bougie à −15 %) ;
+  - chute de plus de 30 % depuis le plus haut de 10 min ;
+  - 3 bougies rouges ;
+  - RSI > 92 ;
+  - prix à plus de 60 % au-dessus du VWAP ;
+  - **essoufflement** : RSI ≥ 85 ou prix étiré au-dessus du VWAP, avec un volume en baisse.
+- **Note négative** : refus (« technique ✗ »). **Note positive** (≥ +0,25) : elle confirme l’entrée tout de suite, sans attendre plusieurs observations du prix. Le bot entre donc plus tôt.
+- **Jamais bloquant** : si GeckoTerminal est lent ou en pause, le bot attend la note au plus `taWaitSec` (6 s), puis décide avec ses autres contrôles. Il ne fait rien d’autre attendre.
+- **Contrôle des données** : une note est ignorée si ses bougies sont trop peu nombreuses, périmées, ou incohérentes avec le prix DexScreener (écart > 25 %).
+
+Chaque décision finale garde sa **liste de contrôles** : marché ✓, qualité ✓, technique ✓, timing ✓, cerveau ✓, gain/risque ✓, anti-rug ✓, prix frais ✓, mise ✓. La version PC l’affiche dans « Décisions logiques », à côté du graphique TradingView (DexScreener) du token et de la jauge de la note. Deux erreurs ont été corrigées en passant :
+- un token pouvait apparaître « acheté » avant les vérifications de place et de solde ;
+- le bot pouvait acheter sans prix frais après une analyse anti-rug longue. Il ne le fait plus : il ne paie jamais un prix qu’il ne connaît pas.
+
 ## Pourquoi pas directement Phantom ou TradingView ?
 
 - **Phantom** demande une validation manuelle pour *chaque* transaction. Deux choix dans l’onglet Wallet : **« Mon Phantom »** (ouvre RugSniper dans le navigateur intégré de Phantom ; le bot prépare les trades et tu les valides) ou **« Wallet bot »** (100 % automatique, recommandé pour sniper). Tu l’alimentes et tu le vides depuis Phantom, et tu peux **l’importer dans Phantom** (*Ajouter un compte → Importer une clé privée*) pour y voir les trades du bot.
-- **TradingView** sert aux graphiques et aux alertes. Il ne peut pas exécuter de swaps sur les DEX Solana : il n’est pas plus rapide. Le plus rapide est la signature locale + Jupiter + priority fees, ce que fait l’app.
+- **TradingView** sert aux graphiques et aux alertes. Il ne peut pas exécuter de swaps sur les DEX (aucun courtier TradingView ne trade les memecoins Solana). Les tokens de quelques minutes n’y sont même pas encore listés, et ses alertes webhook demandent un abonnement payant plus une adresse publique. Le bot fait donc **lui-même l’analyse technique de TradingView** (voir ci-dessous), puis il trade via Jupiter : signature locale et priority fees, la voie la plus rapide.
 - **L’app DexScreener** du téléphone n’expose pas ses données aux autres apps. RugSniper lit directement l’API DexScreener (mêmes données). Chaque token a un lien qui ouvre l’app DexScreener.
 
 ## Limites à connaître

@@ -189,7 +189,7 @@ function renderRadar() {
     return `<div class="item">
       <div class="row between"><span class="t">${esc(p.baseToken.symbol)} <span class="muted small mono">${esc(p.dexId)} · ${esc(chainLabel(p.chainId || 'solana'))} · ${esc(c.src || '')}</span></span>
         <span class="score" style="color:${col}">${c.score}</span></div>
-      <div class="small muted">${esc(c.stage)} · mcap $${k(c.mcap)} · ${c.liq ? 'liq $' + k(c.liq) : 'courbe pump'} · ${time(c.t)}</div>
+      <div class="small muted">${esc(c.stage)}${c.ta ? ` · technique <b style="color:${c.ta.rating >= 0.1 ? 'var(--green)' : c.ta.rating <= -0.1 ? 'var(--red)' : 'var(--amber)'}">${esc(c.ta.label)}</b>${c.ta.rsi != null ? ` (RSI ${c.ta.rsi})` : ''}` : ''} · mcap $${k(c.mcap)} · ${c.liq ? 'liq $' + k(c.liq) : 'courbe pump'} · ${time(c.t)}</div>
       <div class="tags">${c.reasons.map(x => `<span class="tag ok">${esc(x)}</span>`).join('')}${c.fails.map(x => `<span class="tag ko">${esc(x)}</span>`).join('')}</div>
       <div class="small" style="margin-top:6px"><a href="${esc(p.url)}" target="_blank" rel="noopener">DexScreener ↗</a>${(p.chainId || 'solana') === 'solana' ? ` · <a href="https://rugcheck.xyz/tokens/${esc(c.mint)}" target="_blank" rel="noopener">RugCheck ↗</a>` : ''}</div>
     </div>`;

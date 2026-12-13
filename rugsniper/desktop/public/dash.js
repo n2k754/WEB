@@ -12,16 +12,17 @@ const COL = { pink: '#ff2bd6', green: '#2bff88', cyan: '#22d3ee', yellow: '#facc
 const STAGE = {
   'acheté': COL.green, candidat: COL.cyan, confirmation: COL.cyan, 'attend un repli': COL.cyan, 'vérif en attente': COL.yellow,
   'anti-rug ✗': COL.red, 'qualité ✗': COL.pink, 'timing ✗': COL.violet, 'cerveau ✗': COL.violet, 'garde-fou ⛔': COL.yellow,
-  'gain/risque insuffisant': COL.violet, 'prix déjà parti': COL.violet, 'chute en cours': COL.red, 'simulation seulement': '#4b5275', 'filtré': '#4b5275',
+  'technique ✗': COL.red, 'analyse technique…': COL.cyan, 'prix non confirmé': COL.yellow, 'gain/risque insuffisant': COL.violet, 'prix déjà parti': COL.violet, 'chute en cours': COL.red, 'simulation seulement': '#4b5275', 'filtré': '#4b5275',
 };
-const HOT = new Set(['acheté', 'candidat', 'confirmation', 'attend un repli']);           // tokens en passe d'être achetés
-const LEGEND = [['acheté', COL.green], ['candidat / confirmation', COL.cyan], ['vérif anti-rug', COL.yellow], ['anti-rug ✗', COL.red], ['qualité ✗', COL.pink], ['timing / cerveau ✗', COL.violet], ['filtré', '#4b5275']];
+const HOT = new Set(['acheté', 'candidat', 'confirmation', 'attend un repli', 'analyse technique…']);           // tokens en passe d'être achetés
+const LEGEND = [['technique ✗', COL.red], ['acheté', COL.green], ['candidat / confirmation', COL.cyan], ['vérif anti-rug', COL.yellow], ['anti-rug ✗', COL.red], ['qualité ✗', COL.pink], ['timing / cerveau ✗', COL.violet], ['filtré', '#4b5275']];
 // .html = … : ne réécrit le DOM que si le contenu a changé (garde le survol, le défilement et les clics).
 Object.defineProperty(HTMLElement.prototype, 'html', { set(h) { if (this._h !== h) { this._h = h; this.innerHTML = h; } } });
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 let S = null;          // dernier état reçu
 let range = 3600e3;    // fenêtre du graphique SOL
+let sel = null;        // token affiché dans le panneau d'analyse technique (adresse)
 
 function toast(msg, ms = 3200) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), ms); }
 async function api(name, body = {}) {
@@ -206,7 +207,7 @@ $('#netCanvas').addEventListener('mousemove', e => {
   tip.style.left = `${Math.min(e.clientX - pr.left + 14, pr.width - 290)}px`; tip.style.top = `${e.clientY - pr.top + 14}px`;
 });
 $('#netCanvas').addEventListener('mouseleave', () => { net.hover = null; $('#netTip').hidden = true; });
-$('#netCanvas').addEventListener('click', () => { if (/^https?:/.test(net.hover?.r.url || '')) open(net.hover.r.url, '_blank', 'noopener'); });
+$('#netCanvas').addEventListener('click', () => { if (net.hover) { sel = net.hover.r.mint; render(); $('#pTA').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } });
 
 // ------------------------------------------------------------------ rendu
 function chips() {
@@ -288,15 +289,78 @@ function render() {
     <div><b class="${p.pnlPct >= 0 ? 'pos' : 'neg'}">${p.pnlPct == null ? '…' : sgn(p.pnlPct, 1) + '%'}</b> <small>${fmt(p.solIn, 3)} SOL · ${ago(p.openedAt)}${p.tp1Done ? ' · TP1 ✓' : ''}</small></div>
     <button class="btn danger" data-sell="${esc(p.id)}">Vendre</button></div>`).join('')
     : `<small class="muted">Aucune position. ${S.running ? 'Le bot achète seul dès qu’un token passe le score et l’anti-rug.' : 'Démarre le bot pour qu’il trade seul.'}</small>`;
+  renderTA();
+  renderDecisions();
   // journal
   const lv = l => (l.level === 'ok' ? 'ok' : l.level === 'err' || l.level === 'error' ? 'err' : l.level === 'warn' ? 'warn' : '');
   $('#log').html = S.logs.map(l => `<div class="${lv(l)}"><span class="muted">${hhmm(l.t)}</span><span class="svc">${esc(l.svc)}</span><span>${esc(l.msg)}${l.n > 1 ? ` <span class="rep">×${l.n}</span>` : ''}</span></div>`).join('');
   // légende réseau
   if (!$('#netLegend').dataset.done) {
     $('#netLegend').dataset.done = 1;
-    $('#netLegend').innerHTML = LEGEND.map(([k, c]) => `<span><i style="background:${c}"></i>${esc(k)}</span>`).join('') + '<span class="muted">· anneau = narrative · taille = liquidité · clic = ouvrir DexScreener</span>';
+    $('#netLegend').innerHTML = LEGEND.map(([k, c]) => `<span><i style="background:${c}"></i>${esc(k)}</span>`).join('') + '<span class="muted">· anneau = narrative · taille = liquidité · clic = analyse technique</span>';
   }
 }
+
+// ------------------------------------------------------------------ analyse technique & décisions
+function selected() {
+  if (!sel) sel = S.positions[0]?.mint || S.decisions?.[0]?.mint || S.radar.find(r => HOT.has(r.stage))?.mint || null;
+  if (!sel) return null;
+  const r = S.radar.find(x => x.mint === sel);
+  const p = S.positions.find(x => x.mint === sel);
+  const d = S.decisions?.find(x => x.mint === sel);
+  if (!r && !p && !d) return null;
+  const url = r?.url || p?.url || d?.url || '';
+  const m = url.match(/dexscreener\.com\/([^/]+)\/([^/?#]+)/);
+  return { mint: sel, sym: r?.sym || p?.sym || d?.sym, chain: m?.[1] || r?.chain || p?.chain || 'solana', pairAddress: m?.[2] || r?.pairAddress || p?.pairAddress, url, ta: r?.ta, r };
+}
+function gauge(cv, rating) {
+  const [c, w, h] = ctx2d(cv);
+  const cx = w / 2, cy = h - 12, R = Math.min(w / 2 - 12, h - 22);
+  const segs = [[COL.red, 'VENTE FORTE'], ['#ff7a59', 'VENTE'], [COL.muted, 'NEUTRE'], ['#7dffb5', 'ACHAT'], [COL.green, 'ACHAT FORT']];
+  segs.forEach(([col], i) => {
+    c.beginPath(); c.arc(cx, cy, R, Math.PI + (i / 5) * Math.PI + 0.02, Math.PI + ((i + 1) / 5) * Math.PI - 0.02);
+    c.strokeStyle = col + (rating == null ? '44' : 'cc'); c.lineWidth = 10; c.stroke();
+  });
+  if (rating == null) return;
+  const a = Math.PI + ((rating + 1) / 2) * Math.PI;
+  c.strokeStyle = '#fff'; c.lineWidth = 3; c.shadowColor = '#fff'; c.shadowBlur = 10;
+  c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + Math.cos(a) * (R - 14), cy + Math.sin(a) * (R - 14)); c.stroke();
+  c.shadowBlur = 0; c.fillStyle = '#fff'; c.beginPath(); c.arc(cx, cy, 5, 0, 7); c.fill();
+}
+function renderTA() {
+  const t = selected();
+  $('#taSym').textContent = t ? `${t.sym} · ${t.chain}` : '—';
+  $('#taOpen').href = t && /^https?:/.test(t.url) ? t.url : '#';
+  const key = t?.pairAddress ? `${t.chain}/${t.pairAddress}` : '';
+  const box = $('#taChart');
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    box.innerHTML = key && /^[\w.-]+\/[\w]+$/.test(key)
+      ? `<iframe src="https://dexscreener.com/${key}?embed=1&loadChartSettings=0&trades=0&tabs=0&info=0&chartLeftToolbar=0&chartTheme=dark&theme=dark&chartStyle=1&chartType=usd&interval=1" title="Graphique TradingView (DexScreener)" loading="lazy"></iframe>`
+      : '<small class="muted">Clique un token sur la carte ou une décision pour afficher son graphique.</small>';
+  }
+  const ta = t?.ta;
+  gauge($('#taGauge'), ta ? ta.rating : null);
+  const col = !ta ? COL.muted : ta.rating >= 0.1 ? COL.green : ta.rating <= -0.1 ? COL.red : COL.yellow;
+  $('#taLabel').style.color = col;
+  $('#taLabel').textContent = ta ? `${ta.label.toUpperCase()} ${ta.rating >= 0 ? '+' : ''}${ta.rating.toFixed(2)}` : 'PAS DE NOTE';
+  $('#taVeto').hidden = !ta?.veto;
+  $('#taVeto').textContent = ta?.veto ? `⛔ Veto : ${ta.veto}` : '';
+  $('#taVotes').html = ta ? (ta.votes || []).map(v => `<div><b>${esc(v.name)}</b><span>${esc(v.text)}</span><span class="v${v.vote}">${v.vote > 0 ? '▲' : v.vote < 0 ? '▼' : '•'}</span></div>`).join('')
+    : `<small class="muted">${t ? 'Pas encore de note pour ce token : seuls ceux qui passent les filtres de marché et de qualité sont analysés (limite de GeckoTerminal).' : ''}</small>`;
+}
+function renderDecisions() {
+  const f = S.funnel || {};
+  $('#funnel').html = [['analysés', f.analysed], ['filtrés', f.filtered], ['qualité ✗', f.quality], ['technique ✗', f.ta], ['timing ✗', f.timing], ['cerveau ✗', f.brain], ['achetés', f.bought]]
+    .map(([k, v]) => `<span>${k} <b>${v ?? 0}</b></span>`).join('<span style="border:0">→</span>');
+  const icon = ok => (ok === true ? '<span class="v1">✓</span>' : ok === false ? '<span class="v-1">✗</span>' : '<span class="v0">–</span>');
+  $('#decisions').html = (S.decisions || []).length ? S.decisions.map(d => `<div class="dec${d.mint === sel ? ' sel' : ''}" data-mint="${esc(d.mint)}">
+      <div class="hd"><span><span class="tag ${d.verdict}">${d.verdict.toUpperCase()}</span> <b class="t">${esc(d.sym)}</b> <small class="muted">${esc(d.chain)} · score ${d.score}</small></span><small class="muted">${ago(d.t)}</small></div>
+      ${d.checks.map(c => `<div class="ck">${icon(c.ok)}<span>${esc(c.k)}</span><span title="${esc(c.txt)}">${esc(c.txt)}</span></div>`).join('')}
+      ${d.verdict !== 'achat' ? `<div class="ck"><span></span><span class="v-1">Raison</span><span title="${esc(d.why)}">${esc(d.why)}</span></div>` : ''}</div>`).join('')
+    : '<small class="muted">Aucune décision finale pour l’instant. Un token n’arrive ici qu’après les filtres marché, qualité, technique, timing et cerveau. Le bot y vérifie ensuite gain/risque, anti-rug, prix frais et mise.</small>';
+}
+$('#decisions').onclick = e => { const d = e.target.closest('.dec'); if (d) { sel = d.dataset.mint; render(); } };
 
 // ------------------------------------------------------------------ dialogues
 function dialog(html, onSubmit) {

@@ -72,6 +72,10 @@ export const DEFAULTS = {
   maxLossTradePct: 4,         // budget de risque : perte max d'un trade (si le stop saute) en % du capital
   maxEntriesPerScan: 2,       // nouveaux achats max par cycle : il choisit les meilleurs, pas tous
 
+  // --- Analyse technique façon TradingView (bougies 1 min GeckoTerminal) ---
+  useTA: true,                // EMA, VWAP, RSI, MACD, volume + vetos (dump, pic, RSI extrême) avant chaque achat
+  taWaitSec: 6,               // attente max de la note technique ; au-delà, le bot décide avec ses autres contrôles
+
   // --- Filtres anti-rug (on-chain) ---
   requireMintRevoked: true,
   requireFreezeRevoked: true,
@@ -166,6 +170,10 @@ export const FIELDS = [
     ['maxExposurePct', 'Garde-fou : capital max engagé (%)', 'num'],
     ['slippageBps', 'Slippage (bps, 1500 = 15 %)', 'num'],
     ['priorityMaxLamports', 'Priority fee max (lamports)', 'num'],
+  ]],
+  ['Analyse technique (façon TradingView)', [
+    ['useTA', 'Analyse technique avant chaque achat (EMA, VWAP, RSI, MACD, volume)', 'bool'],
+    ['taWaitSec', 'Attente max de la note technique (s)', 'num'],
   ]],
   ['Entrée : marché (DexScreener)', [
     ['ageMinMin', 'Âge pair min (min)', 'num'],

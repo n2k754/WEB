@@ -133,6 +133,29 @@ function geckoTurn() {
   return { chain: list[turn % list.length], trending: turn % 4 === 0 };
 }
 
+/** Réglage de la cadence GeckoTerminal (le PC a sa propre IP : il peut aller un peu plus vite que la 4G). */
+export function configureRate({ geckoGapMs } = {}) {
+  if (geckoGapMs >= 0) HOSTS.gecko.minGapMs = geckoGapMs; // tests : 0 ; PC : 2500 ; téléphone : 4000 (défaut)
+  HOSTS.gecko.next = Math.min(HOSTS.gecko.next, Date.now() + HOSTS.gecko.minGapMs);
+}
+
+/**
+ * Bougies 1 min d'une paire (GeckoTerminal OHLCV), pour l'analyse technique.
+ * Ne fait JAMAIS attendre le bot : si GeckoTerminal est en pause ou si la file d'attente dépasse maxQueueMs,
+ * la fonction échoue tout de suite et le bot décide avec ses autres contrôles.
+ */
+export async function fetchCandles(pair, { limit = 60, ttlMs = 25000, maxQueueMs = 6000 } = {}) {
+  const net = CHAINS.find(c => c.id === (pair.chainId || 'solana'))?.gecko;
+  if (!net || !pair.pairAddress) throw new SourceError('paire inconnue de GeckoTerminal');
+  const url = `${GT}/networks/${net}/pools/${pair.pairAddress}/ohlcv/minute?aggregate=1&limit=${limit}&currency=usd`;
+  const hit = cache.get(url);
+  if (!(hit && Date.now() - hit.t < ttlMs) && !inflight.has(url)) {
+    if (hostPause('gecko')) throw new SourceError(`GeckoTerminal en pause (${hostPause('gecko')} s)`);
+    if (HOSTS.gecko.next - Date.now() > maxQueueMs) throw new SourceError('GeckoTerminal occupé');
+  }
+  return getJSON(url, { ttlMs });
+}
+
 /** Tokens récemment apparus sur toutes les chaînes actives (profils + boosts DexScreener, nouveaux pools Gecko). Map adresse -> { src, chain }. */
 export async function discoverTokens({ useGecko = true } = {}) {
   const geckoOk = useGecko && !hostPause('gecko');

@@ -16,7 +16,8 @@ installStorage(join(DATA, 'storage.json'));
 const { loadSettings, saveSettings, DEFAULTS, FIELDS } = await import('../src/config.js');
 const { Engine } = await import('../src/engine.js');
 const { keypairSigner, LiveTrader } = await import('../src/trader.js');
-const { fetchPairs, solUsd } = await import('../src/dex.js');
+const { fetchPairs, solUsd, configureRate } = await import('../src/dex.js');
+configureRate({ geckoGapMs: 2500 }); // IP du PC (pas de 4G partagée) : bougies pour l'analyse technique plus fréquentes
 const { narrativeBoost, THEMES } = await import('../src/narrative.js');
 const W = await import('../src/wallet.js');
 const { Feeds } = await import('./feeds.js');
@@ -147,14 +148,16 @@ function snapshot() {
     dayPnl: engine.state.dayPnl || 0,
     equity: series.equity.slice(-720),
     sol: series.sol.slice(-360),
-    positions: engine.positions.map(p => ({ id: p.id, sym: p.sym, name: p.name, mint: p.mint, url: p.url, solIn: p.solIn, solOut: p.solOut, valueSol: p.valueSol, pnlPct: p.pnlPct, openedAt: p.openedAt, tp1Done: p.tp1Done, theme: p.theme })),
+    positions: engine.positions.map(p => ({ id: p.id, sym: p.sym, name: p.name, mint: p.mint, url: p.url, chain: p.chain, pairAddress: p.pairAddress, solIn: p.solIn, solOut: p.solOut, valueSol: p.valueSol, pnlPct: p.pnlPct, openedAt: p.openedAt, tp1Done: p.tp1Done, theme: p.theme })),
     trades: engine.state.trades.filter(t => t.mode === settings.mode).slice(0, 60).map(t => ({ sym: t.sym, pnlSol: t.pnlSol, x: t.solOut / t.solIn, openedAt: t.openedAt, closedAt: t.closedAt, reason: t.closeReason, url: t.url, theme: t.theme })),
     radar: engine.radar.slice(0, 160).map(r => ({
       mint: r.mint, sym: r.pair.baseToken.symbol, name: r.pair.baseToken.name, score: r.score, stage: r.stage, theme: r.theme,
       liq: r.pair.liquidity?.usd || 0, mcap: r.pair.marketCap || r.pair.fdv || 0, vol5: r.pair.volume?.m5 || 0, ch5: r.pair.priceChange?.m5 ?? null,
-      src: r.src, dex: r.pair.dexId, chain: r.pair.chainId || 'solana', reasons: r.reasons, fails: r.fails, url: r.pair.url, t: r.t,
+      src: r.src, dex: r.pair.dexId, chain: r.pair.chainId || 'solana', pairAddress: r.pair.pairAddress, reasons: r.reasons, fails: r.fails, url: r.pair.url, t: r.t, ta: r.ta || null,
     })),
     flow: flow.slice(0, 60),
+    decisions: engine.decisions.slice(0, 30),
+    funnel: engine.funnel,
     logs: logs.slice(0, 120),
     narratives: feeds.narratives,
     themes: THEMES.map(({ id, label, color }) => ({ id, label, color })),

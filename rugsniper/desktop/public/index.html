@@ -59,6 +59,26 @@
       <div class="tip" id="netTip" hidden></div>
     </section>
 
+    <section class="panel c8 glow-cyan" id="pTA">
+      <h2>ANALYSE TECHNIQUE <span>// GRAPHIQUE TRADINGVIEW · <b id="taSym">—</b></span><a class="mini" id="taOpen" target="_blank" rel="noopener" href="#">DexScreener ↗</a></h2>
+      <div class="ta-grid">
+        <div class="ta-chart" id="taChart"><small class="muted">Clique un token sur la carte ou une décision pour afficher son graphique.</small></div>
+        <div class="ta-side">
+          <canvas id="taGauge"></canvas>
+          <div class="ta-label" id="taLabel">—</div>
+          <div class="ta-veto" id="taVeto" hidden></div>
+          <div class="ta-votes" id="taVotes"></div>
+          <small class="muted" id="taNote">Bougies 1 min : EMA, VWAP, RSI, MACD, volume. Chaque indicateur vote, comme la note technique de TradingView. Les vetos bloquent l’achat.</small>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel c4 glow-pink">
+      <h2>DÉCISIONS LOGIQUES <span>// CHAQUE CONTRÔLE VÉRIFIÉ</span></h2>
+      <div class="funnel" id="funnel"></div>
+      <div class="list tall" id="decisions"></div>
+    </section>
+
     <section class="panel c4 glow-green">
       <h2>COURBE DE CAPITAL <span>// ÉQUITÉ</span></h2>
       <div class="chart-head"><b id="eqVal">—</b><span id="eqChange"></span></div>

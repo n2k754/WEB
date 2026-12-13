@@ -1,5 +1,5 @@
 // Moteur du bot : découverte → analyse → achat → suivi → vente (TP / SL / trailing / anti-rug).
-import { discoverTokens, fetchPairs, priceInSol, solUsd, configureChains, rememberChain, chainOf, enabledChains } from './dex.js';
+import { discoverTokens, fetchPairs, fetchCandles, priceInSol, solUsd, configureChains, rememberChain, chainOf, enabledChains } from './dex.js';
 import { brainContext, decide, featOf } from './brain.js';
 import { riskGate } from './riskgate.js';
 import { qualityCheck } from './quality.js';
@@ -7,12 +7,15 @@ import { recordSample, timingDecision } from './timing.js';
 import { evmSafetyCheck } from './evm.js';
 import { marketCheck, safetyCheck, exitDecision } from './risk.js';
 import { planTrade } from './plan.js';
+import { parseOhlcv, technicalRating, taSummary } from './ta.js';
 import { sizeTrade } from './size.js';
 import { Rpc, LiveTrader, PaperTrader } from './trader.js';
 import { rugcheckSummary } from './services.js';
 import { tokenInfo, configureJupiter } from './jupiter.js';
 
 const STATE_KEY = 'rs.state.v1';
+const usd = n => (n == null ? '—' : n >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}k` : `$${Math.round(n)}`);
+const brief = ta => ({ label: ta.label, rating: ta.rating, veto: ta.veto, ...ta.stats, votes: ta.votes });
 const today = () => new Date().toISOString().slice(0, 10);
 
 export function loadState() {
@@ -55,8 +58,10 @@ export class Engine {
     this.blacklist = new Set(this.state.blacklist);
     this.running = false;
     this.busy = new Set();
-    this.funnel = { analysed: 0, filtered: 0, quality: 0, timing: 0, brain: 0, bought: 0 }; // entonnoir de décision (cumulé)
+    this.funnel = { analysed: 0, filtered: 0, quality: 0, ta: 0, timing: 0, brain: 0, bought: 0 }; // entonnoir de décision (cumulé)
     this.safetyCache = new Map(); // mint -> { t, p } vérifications anti-rug déjà lancées
+    this.taCache = new Map();     // mint -> { t, v, err } analyse technique (bougies 1 min)
+    this.decisions = [];          // dernières décisions d'achat, avec la liste des contrôles (✓ / ✗)
     this.analyzing = new Set();  // tokens en cours d'analyse (plusieurs en parallèle)
     this.analyzingKeys = new Map(); // mint -> { chain, key } pour la diversification pendant l'analyse
     this.opening = new Set();    // tokens validés, achat en cours
@@ -249,21 +254,43 @@ export class Engine {
         this.pushRadar({ mint, pair, src: w.src, ...m0, fails: [...m0.fails, ...q.fails], stage: 'qualité ✗' });
         w.nextCheck = now + 30_000; continue;
       }
-      // 2) timing : confirmation sur plusieurs observations, pas d'achat sur un pic ni sur un token qui retombe
-      const tm = timingDecision(w.hist, { s, pump: pair.dexId === 'pumpfun' }, now);
+      // 2) analyse technique façon TradingView (bougies 1 min) : lancée en tâche de fond, ne bloque jamais le scan
+      const ta = s.useTA !== false ? this.taFor(pair, now) : null;
+      const tav = ta?.v;
+      if (tav?.ok) m0.ta = brief(tav);
+      if (tav?.ok && (tav.veto || tav.rating <= -0.1)) {
+        this.funnel.ta++;
+        this.pushRadar({ mint, pair, src: w.src, ...m0, fails: [...m0.fails, `technique : ${tav.veto || `${tav.label} (${tav.rating.toFixed(2)})`}`], stage: 'technique ✗' });
+        w.nextCheck = now + 15_000; continue;
+      }
+      // 3) timing : confirmation sur plusieurs observations, pas d'achat sur un pic ni sur un token qui retombe
+      let tm = timingDecision(w.hist, { s, pump: pair.dexId === 'pumpfun' }, now);
+      // Les bougies donnent déjà l'historique : une note technique positive confirme sans attendre d'autres observations.
+      if (tm.action === 'wait' && /confirmation/.test(tm.reason || '') && tav?.ok && tav.rating >= 0.25) tm = { action: 'buy', adjust: 0, note: `confirmé par l'analyse technique (${tav.label})` };
+      // Note technique attendue dans quelques secondes : on l'attend plutôt que d'acheter à l'aveugle.
+      // (Sauf si l'utilisateur a choisi l'achat immédiat : confirmScans = 0.)
+      if (tm.action === 'buy' && ta?.pending && Number(s.confirmScans ?? 2) > 0) tm = { action: 'wait', adjust: 0, reason: 'analyse technique en cours' };
       if (tm.action === 'wait' && m0.score >= s.minScore - 5) this.prewarmSafety(mint, pair); // l'anti-rug se fait pendant l'attente : l'achat sera instantané
       if (tm.action !== 'buy') {
         const wait = tm.action === 'wait';
         if (!wait) this.funnel.timing++;
-        this.pushRadar({ mint, pair, src: w.src, ...m0, reasons: [...m0.reasons, ...q.reasons], fails: wait ? m0.fails : [...m0.fails, tm.reason], stage: wait ? (/repli/.test(tm.reason) ? 'attend un repli' : 'confirmation') : 'timing ✗' });
-        w.nextCheck = now + (wait ? 2_500 : 12_000); continue;
+        this.pushRadar({ mint, pair, src: w.src, ...m0, reasons: [...m0.reasons, ...q.reasons], fails: wait ? m0.fails : [...m0.fails, tm.reason], stage: wait ? (/repli/.test(tm.reason) ? 'attend un repli' : /technique/.test(tm.reason) ? 'analyse technique…' : 'confirmation') : 'timing ✗' });
+        w.nextCheck = now + (wait ? (ta?.pending ? 1_500 : 2_500) : 12_000); continue;
       }
       const feat = featOf(pair, m0);
-      const m = { ...m0, score: Math.max(0, Math.min(100, m0.score + q.adjust + tm.adjust)), reasons: [...m0.reasons, ...q.reasons, ...(tm.note ? [tm.note] : [])] };
+      const taAdj = tav?.ok ? tav.adjust : 0;
+      const m = { ...m0, score: Math.max(0, Math.min(100, m0.score + q.adjust + tm.adjust + taAdj)), reasons: [...m0.reasons, ...q.reasons, ...(tav?.ok ? [`technique ${tav.label}`] : []), ...(tm.note ? [tm.note] : [])] };
+      m.checks = [
+        { k: 'Marché', ok: true, txt: `score ${m0.score}/100 · liq ${usd(pair.liquidity?.usd)} · MC ${usd(m0.mcap)} · ${Math.round(m0.ageMin)} min` },
+        { k: 'Qualité', ok: true, txt: q.reasons.join(' · ') || 'aucun piège détecté' },
+        { k: 'Technique', ok: tav?.ok ? true : null, txt: tav ? taSummary(tav) : (ta?.why || 'désactivée') },
+        { k: 'Timing', ok: true, txt: tm.note || 'dynamique saine' },
+      ];
       if (brain) {
         const d = decide({ pair, m, src: w.src, feat }, brain, this.liveBrain());
         if (d.skip) { this.funnel.brain++; this.pushRadar({ mint, pair, src: w.src, ...m, fails: [...m.fails, d.skip], stage: 'cerveau ✗' }); w.nextCheck = now + 15_000; continue; }
         if (!d.pass) { this.funnel.brain++; w.nextCheck = now + retryIn; continue; }
+        m.checks.push({ k: 'Cerveau', ok: true, txt: `score ${d.score ?? m.score}${d.notes?.length ? ` · ${d.notes.join(' · ')}` : ''}` });
         candidates.push({ mint, pair, m, brain: d, src: w.src, feat });
       } else if (m.score >= s.minScore) candidates.push({ mint, pair, m, src: w.src, feat });
       else w.nextCheck = now + retryIn;
@@ -310,6 +337,40 @@ export class Engine {
     return g;
   }
 
+  /**
+   * Analyse technique d'une paire, sans jamais bloquer : renvoie le dernier résultat connu et relance
+   * la lecture des bougies en tâche de fond quand il a plus de 30 s.
+   * → { v } résultat ; { pending: true } réponse attendue sous peu ; { why } indisponible (le bot décide sans).
+   */
+  taFor(pair, now = Date.now()) {
+    const mint = pair.baseToken.address;
+    let e = this.taCache.get(mint);
+    if (!e || (now - e.t > 30_000 && !e.loading)) {
+      const prev = e;
+      e = { t: now, loading: true, v: prev?.v, err: null };
+      this.taCache.set(mint, e);
+      const price = parseFloat(pair.priceUsd);
+      fetchCandles(pair)
+        .then(j => { e.v = technicalRating(parseOhlcv(j), { priceUsd: price > 0 ? price : null }); e.err = null; })
+        .catch(err => { e.err = err.message; })
+        .finally(() => { e.loading = false; e.t = Date.now(); });
+      if (this.taCache.size > 400) this.taCache.delete(this.taCache.keys().next().value);
+    }
+    if (e.v && now - e.t < 60_000) return { v: e.v };
+    if (e.loading && now - e.t < (Number(this.s.taWaitSec) || 6) * 1000) return { pending: true };
+    return { why: e.err ? `analyse technique indisponible (${e.err})` : 'analyse technique trop lente' };
+  }
+
+  /** Mémorise une décision d'achat (ou de refus) avec tous les contrôles, pour l'afficher et la vérifier. */
+  decide(c, verdict, why, extra = []) {
+    const { pair, m } = c;
+    this.decisions.unshift({
+      t: Date.now(), verdict, why, sym: pair.baseToken.symbol, mint: c.mint, chain: pair.chainId || 'solana', url: pair.url,
+      score: m.score, checks: [...(m.checks || []), ...extra],
+    });
+    if (this.decisions.length > 40) this.decisions.length = 40;
+  }
+
   /** Vérification anti-rug avec cache 90 s : le résultat est partagé entre la pré-vérification et l'achat. */
   safetyFor(mint, pair) {
     const c = this.safetyCache.get(mint);
@@ -334,12 +395,17 @@ export class Engine {
     const sym = pair.baseToken.symbol;
     // Le bot décide du prix : gain possible vs risque (calcul local, avant les appels réseau anti-rug).
     const plan = s.autoPrice !== false ? planTrade(pair, m, s) : null;
+    const c = { mint, pair, m };
+    const steps = [];
     const retry = (stage, msg, wait) => {
       if (this.watch.get(mint)) this.watch.get(mint).nextCheck = Date.now() + wait;
       this.pushRadar({ mint, pair, ...m, fails: [...m.fails, msg], stage });
       this.log(`✗ ${sym} : ${msg}`, 'info');
+      this.decide(c, 'refus', msg, [...steps, { k: stage, ok: false, txt: msg }]);
     };
     if (plan && !plan.ok) return retry('gain/risque insuffisant', `${plan.why} < ${s.minRewardRisk}`, 20_000);
+    if (plan) steps.push({ k: 'Gain/risque', ok: true, txt: `${plan.why} · cible +${plan.tp2Pct}% / stop −${plan.stopPct}%` });
+    const tAnalysis = Date.now();
     const tc = Date.now();
     const sc = await this.safetyFor(mint, pair);
     this.stats.checked++;
@@ -351,8 +417,10 @@ export class Engine {
       else if (this.watch.get(mint)) this.watch.get(mint).nextCheck = Date.now() + 45_000; // réessai plus tard
       this.pushRadar({ mint, pair, ...m, fails: [...m.fails, ...sc.fails], reasons: [...m.reasons, ...sc.reasons], stage: sc.definitive ? 'anti-rug ✗' : 'vérif en attente' });
       this.log(`✗ ${sym} ${sc.definitive ? 'rejeté' : 'mis en attente'} : ${sc.fails.join(', ')}`, sc.definitive ? 'info' : 'warn');
+      this.decide(c, sc.definitive ? 'refus' : 'attente', sc.fails.join(', '), [...steps, { k: 'Anti-rug', ok: false, txt: sc.fails.join(', ') }]);
       return;
     }
+    steps.push({ k: 'Anti-rug', ok: true, txt: `${sc.sources.join(' + ') || '—'}${sc.reasons.length ? ` · ${sc.reasons.join(' · ')}` : ''}` });
     // Le prix a pu bouger pendant les vérifications anti-rug : le bot rachète au prix du moment, pas à l'ancien.
     let buyPair = pair;
     let buyPrice = priceInSol(pair, solUsdPrice);
@@ -366,13 +434,17 @@ export class Engine {
         if (move > plan.maxChasePct) return retry('prix déjà parti', `prix +${move.toFixed(1)}% depuis l'analyse (max accepté +${plan.maxChasePct}%) — j'attends un repli`, 10_000);
         if (move < -12) return retry('chute en cours', `prix ${move.toFixed(1)}% depuis l'analyse — je n'achète pas un token qui chute`, 20_000);
         buyPair = fresh; buyPrice = p;
+        steps.push({ k: 'Prix frais', ok: true, txt: `${move >= 0 ? '+' : ''}${move.toFixed(1)}% depuis l'analyse` });
+      } else if (Date.now() - tAnalysis > 5_000) {
+        // Pas de prix frais et une analyse de plus de 5 s : acheter maintenant serait acheter à l'aveugle.
+        return retry('prix non confirmé', 'prix du moment indisponible — je ne paie pas un prix que je ne connais pas', 5_000);
       }
     }
-    this.pushRadar({ mint, pair, ...m, reasons: [...m.reasons, ...sc.reasons], stage: 'acheté' });
+    if (!(buyPrice > 0)) return retry('prix non confirmé', 'prix invalide', 10_000);
     const bal = await balP;
     this.balance = bal;
     // Vérification + réservation dans le même instant : plusieurs achats en parallèle ne dépassent ni les places ni le solde.
-    if (this.positions.length + this.opening.size >= s.maxPositions) return;
+    if (this.positions.length + this.opening.size >= s.maxPositions) { this.decide(c, 'attente', 'plus de place (positions max atteintes)', steps); return; }
     // Le bot décide de la mise : conviction, gain/risque, liquidité, capital disponible.
     const avail = bal - s.reserveSol - this.reservedSol;
     const sizing = s.sizeAuto !== false
@@ -382,8 +454,12 @@ export class Engine {
     if (!(size > 0)) {
       this.log(`Fonds insuffisants (${bal.toFixed(3)} SOL, ${this.reservedSol.toFixed(3)} engagés) — alimente le wallet depuis Phantom`, 'warn', 'phantom');
       if (this.watch.get(mint)) this.watch.get(mint).nextCheck = Date.now() + 30_000;
+      this.decide(c, 'attente', 'fonds insuffisants', steps);
       return;
     }
+    steps.push({ k: 'Mise', ok: true, txt: `${size} SOL${sizing.why.length ? ` · ${sizing.why.join(' · ')}` : ''}` });
+    this.pushRadar({ mint, pair, ...m, reasons: [...m.reasons, ...sc.reasons], stage: 'acheté' });
+    this.decide(c, 'achat', `score ${m.score}`, steps);
     this.opening.add(mint);
     this.reservedSol += size;
     try {
