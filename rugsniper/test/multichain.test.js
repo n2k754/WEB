@@ -34,7 +34,9 @@ globalThis.fetch = async url => {
 
 const { discoverTokens, fetchPairs, rememberChain, configureChains } = await import('../src/dex.js');
 const { Engine } = await import('../src/engine.js');
-const { DEFAULTS } = await import('../src/config.js');
+const CFG = await import('../src/config.js');
+// ces tests vérifient l'analyse multi-chaînes : toutes les chaînes activées (par défaut, seulement Solana)
+const DEFAULTS = { ...CFG.DEFAULTS, ...Object.fromEntries(CFG.CHAINS.map(c => [`chain_${c.id}`, true])) };
 const { marketCheck } = await import('../src/risk.js');
 const { evmVerdict } = await import('../src/evm.js');
 const { pnlHistogram, rollingWinRate, maxDrawdownPct } = await import('../src/cockpit.js');

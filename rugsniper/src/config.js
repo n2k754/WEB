@@ -18,7 +18,7 @@ export const chainLabel = id => CHAINS.find(c => c.id === id)?.label || id;
 
 export const DEFAULTS = {
   // --- Mode ---
-  settingsVersion: 8,
+  settingsVersion: 9,
   autoStart: true,            // le bot démarre tout seul à l'ouverture de l'app
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
   signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
@@ -31,9 +31,10 @@ export const DEFAULTS = {
   jupiterApiKey: '',
   useGecko: true,             // source supplémentaire « nouveaux pools » (GeckoTerminal)
 
-  // --- Blockchains analysées en même temps (trading réel : Solana seulement) ---
-  chain_solana: true, chain_base: true, chain_bsc: true, chain_ethereum: true,
-  chain_arbitrum: true, chain_polygon: true, chain_avalanche: true, chain_optimism: true,
+  // --- Blockchains analysées (trading réel : Solana seulement) ---
+  // Concentré sur les memecoins Solana : toute la capacité d'analyse va à Solana. Les autres chaînes restent activables.
+  chain_solana: true, chain_base: false, chain_bsc: false, chain_ethereum: false,
+  chain_arbitrum: false, chain_polygon: false, chain_avalanche: false, chain_optimism: false,
 
   // --- Cadence ---
   scanSec: 2,                 // analyse des tokens suivis (sniping : plus c'est rapide, plus on entre tôt)
@@ -133,6 +134,9 @@ const MIGRATIONS = {
   5: { pollSec: [3, 2] },
   8: { scanSec: [4, 2], pollSec: [2, 1] },
   7: { minScore: [55, 62], minRewardRisk: [2, 2.5] },
+  // 9 : priorité aux memecoins Solana (les autres chaînes et les actions US sont coupées, réactivables dans Réglages)
+  9: { chain_base: [true, false], chain_bsc: [true, false], chain_ethereum: [true, false], chain_arbitrum: [true, false],
+    chain_polygon: [true, false], chain_avalanche: [true, false], chain_optimism: [true, false], stocksOn: [true, false] },
 };
 
 export function loadSettings() {

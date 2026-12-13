@@ -10,7 +10,7 @@ import { orbSignal, exitPlan, sizeTrade, riskCheck } from './plan.js';
 import { Yahoo, Alpaca } from './sources.js';
 
 export const STOCK_DEFAULTS = {
-  stocksOn: true,
+  stocksOn: false,            // le bot se concentre sur les memecoins Solana ; à activer dans Réglages
   stocksBroker: 'sim',            // sim (interne) | alpaca-paper | alpaca-live
   stocksBudgetUsd: 25,
   stocksMaxLossUsd: 1,

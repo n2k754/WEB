@@ -167,6 +167,8 @@ Le bot ne trade donc pas ces écarts : il trade les memecoins. Tu peux masquer c
 
 ## Day trader actions US automatique (version PC)
 
+> **Désactivé par défaut** : le bot se concentre sur les memecoins Solana. Pour l'activer : Réglages → « Actions US » → « Activer le day trader actions US ».
+
 Le bot PC trade aussi les **actions américaines**, tout seul, pendant la séance de Wall Street (15 h 30 à 22 h, heure de Paris). Il reprend la méthode des skills « Day Trader » de Jake Schincariol (licence MIT), réécrite en JavaScript pour tourner dans le bot sans Python. Chaque minute, il enchaîne :
 
 1. **Scanner** : il surveille ta liste d'actions et attend qu'une bougie de 5 minutes **clôture au-dessus du range des 15 premières minutes** (cassure d'ouverture).
