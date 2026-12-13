@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RugSniper PC — terminal de trading</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="dash.css">
+</head>
+<body>
+  <header class="top">
+    <div class="logo"><span class="dot"></span>RUGSNIPER <em>// TERMINAL PC</em></div>
+    <div class="chips" id="chips"></div>
+    <div class="actions">
+      <div class="seg" id="modeSeg"><button data-mode="paper">SIMULATION</button><button data-mode="live">RÉEL</button></div>
+      <button class="btn" id="btnWallet">Wallet</button>
+      <button class="btn" id="btnSettings">Réglages</button>
+      <button class="btn go" id="btnRun">▶ DÉMARRER</button>
+      <span class="clock" id="clock"></span>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="panel c3 glow-pink" id="pPortfolio">
+      <h2>PORTEFEUILLE <span>// <b id="pfMode">SIM</b></span><i class="live">● ACTIF</i></h2>
+      <div class="big" id="pfBal">—</div>
+      <div class="delta" id="pfPnl">—</div>
+      <canvas class="spark" id="pfSpark"></canvas>
+      <div class="minis">
+        <div><small>GAGNANTS</small><b id="pfWin">—</b></div>
+        <div><small>TRADES</small><b id="pfTrades">0</b></div>
+        <div><small>POSITIONS</small><b id="pfPos">0</b></div>
+      </div>
+    </section>
+
+    <section class="panel c6 glow-cyan" id="pChart">
+      <h2>MARCHÉ <span>// <b id="chTitle">SOL / USD</b></span><i class="live">● LIVE</i></h2>
+      <div class="chart-head"><b id="chPrice">—</b><span id="chChange"></span><span class="tabs" id="chTabs"></span></div>
+      <canvas class="chart" id="chCanvas"></canvas>
+    </section>
+
+    <section class="panel c3 glow-green" id="pTracker">
+      <h2>TRACKER IA <span>// SÉRIE LIVE</span></h2>
+      <div class="mult"><b id="trX">0.00X</b><small>meilleur trade</small></div>
+      <div class="kv">
+        <div><span>Confiance</span><div class="bar"><i id="trConfBar"></i></div><b id="trConf">—</b></div>
+        <div><span>Série gagnante</span><b id="trStreak">0</b></div>
+        <div><span>Latence anti-rug</span><b id="trLat">—</b></div>
+        <div><span>Analyse</span><b id="trRate">0 / min</b></div>
+      </div>
+      <div class="minis"><div><small>ANALYSÉS</small><b id="trAnalyzed">0</b></div><div><small>REJETÉS</small><b id="trRejected">0</b></div><div><small>ACHETÉS</small><b id="trBought">0</b></div></div>
+    </section>
+
+    <section class="panel c12 net" id="pNet">
+      <h2>RÉSEAU NEURONAL <span>// CARTE DE LIQUIDITÉ · TOKENS ANALYSÉS EN DIRECT</span><i class="live">● FLUX</i></h2>
+      <div class="net-stats" id="netStats"></div>
+      <canvas id="netCanvas"></canvas>
+      <div class="legend" id="netLegend"></div>
+      <div class="tip" id="netTip" hidden></div>
+    </section>
+
+    <section class="panel c4 glow-green">
+      <h2>COURBE DE CAPITAL <span>// ÉQUITÉ</span></h2>
+      <div class="chart-head"><b id="eqVal">—</b><span id="eqChange"></span></div>
+      <canvas class="chart sm" id="eqCanvas"></canvas>
+    </section>
+
+    <section class="panel c4 glow-cyan">
+      <h2>FLUX D’ORDRES <span>// LIVE</span></h2>
+      <div class="list" id="flow"></div>
+    </section>
+
+    <section class="panel c4 glow-pink">
+      <h2>ANALYTIQUE <span>// DISTRIBUTION DES SCORES</span></h2>
+      <canvas class="chart sm" id="histCanvas"></canvas>
+      <div class="hist-legend"><span><i style="background:#2bff88"></i>achetables</span><span><i style="background:#facc15"></i>filtrés</span><span><i style="background:#ff3b6b"></i>rejetés anti-rug</span></div>
+    </section>
+
+    <section class="panel c4">
+      <h2>NARRATIVES <span>// CHALEUR DU MOMENT</span></h2>
+      <div class="list" id="narr"></div>
+      <div class="kw" id="kw"></div>
+    </section>
+
+    <section class="panel c4">
+      <h2>ACTUALITÉ <span>// SOURCES EN DIRECT</span><button class="mini" id="btnNews">↻</button></h2>
+      <div class="list" id="news"></div>
+    </section>
+
+    <section class="panel c4">
+      <h2>POSITIONS <span>// GESTION AUTO</span></h2>
+      <div class="list" id="positions"></div>
+      <div class="row"><input id="buyMint" placeholder="Adresse d’un token à acheter"><button class="btn" id="btnBuy">Acheter</button></div>
+      <button class="btn danger wide" id="btnSellAll">Tout vendre</button>
+    </section>
+
+    <section class="panel c12">
+      <h2>JOURNAL <span>// TOUTES LES DÉCISIONS DU BOT</span></h2>
+      <div class="log" id="log"></div>
+    </section>
+  </main>
+
+  <dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
+  <div id="toast"></div>
+  <script src="dash.js"></script>
+</body>
+</html>

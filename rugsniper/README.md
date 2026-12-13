@@ -65,6 +65,25 @@ son rapport RugCheck et un bouton **Acheter** : ensuite le bot gère la sortie (
 Les requêtes sont espacées (DexScreener ≤ 60/min, GeckoTerminal ≤ 15/min) et une source qui refuse est mise
 en pause automatiquement (15 s, 30 s, 60 s…) sans jamais bloquer le suivi des prix des positions ouvertes.
 
+## 🖥️ Version PC (terminal de trading)
+
+Même bot, mais sur ton ordinateur, avec un tableau de bord néon multi-panneaux et une analyse beaucoup plus large.
+
+**Installation (Windows)**
+1. Installe **Node.js LTS** : https://nodejs.org (bouton « LTS », tout par défaut).
+2. Télécharge le projet en ZIP : https://github.com/n2k754/web/archive/refs/heads/claude/adoring-wright-3zpgtz.zip, puis dézippe-le.
+3. Double-clique **`RugSniper-PC.bat`**. La première fois, il installe ses composants (1 à 2 min), puis ouvre http://localhost:7777.
+
+Sur Mac : double-clique `RugSniper-PC.command` (clic droit → Ouvrir la première fois). En ligne de commande : `cd rugsniper && npm install --omit=dev && npm run pc`.
+
+**Ce que la version PC ajoute**
+- **Analyse massive** : jusqu’à 1 200 tokens suivis en même temps, 240 ré-analysés à chaque scan, 6 contrôles anti-rug en parallèle (réglable).
+- **Flux pump.fun en direct** (PumpPortal) : chaque nouveau token et chaque migration est capté à la seconde et analysé dès qu’il a 1 minute.
+- **Actualité & narratives** : Cointelegraph, CoinDesk, Decrypt, Google News, Reddit (r/solana, r/memecoins…) et les tendances CoinGecko sont lus toutes les 5 min. 16 thèmes (IA, politique, chiens, chats, fêtes…) reçoivent une « chaleur » de 0 à 100. Un token qui colle à un thème chaud gagne jusqu’à +15 points de score. L’anti-rug reste obligatoire.
+- **Tableau de bord** : portefeuille, SOL/USD live, tracker IA (meilleur multiplicateur, série gagnante, confiance, latence), réseau neuronal / carte de liquidité (chaque point est un token analysé), courbe de capital, flux d’ordres, distribution des scores, narratives, actualité, positions et journal.
+
+Le serveur n’écoute que sur ton PC (127.0.0.1). Aucune autre machine ni aucun site web ne peut le piloter. Le wallet est chiffré dans `rugsniper/data/`. Garde ce dossier pour toi et sauvegarde ta clé privée.
+
 ## Pourquoi pas directement Phantom ou TradingView ?
 
 - **Phantom** demande une validation manuelle pour *chaque* transaction. Deux choix dans l’onglet Wallet : **« Mon Phantom »** (ouvre RugSniper dans le navigateur intégré de Phantom ; le bot prépare les trades et tu les valides) ou **« Wallet bot »** (100 % automatique, recommandé pour sniper). Tu l’alimentes et tu le vides depuis Phantom, et tu peux **l’importer dans Phantom** (*Ajouter un compte → Importer une clé privée*) pour y voir les trades du bot.

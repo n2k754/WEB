@@ -21,7 +21,14 @@ export function loadState() {
 }
 
 export class Engine {
-  constructor({ settings, signer, onUpdate, onLog, onTrade }) {
+  /**
+   * hooks (optionnels, utilisés par la version PC) :
+   *  - extraTokens() → Map(mint → source) : flux supplémentaires (ex. pump.fun en direct) ;
+   *  - scoreBoost(pair, m) → { bonus, tags, theme } : bonus de narrative/actualité.
+   */
+  constructor({ settings, signer, onUpdate, onLog, onTrade, hooks = {} }) {
+    this.hooks = hooks;
+    this.stats = { analyzed: 0, filtered: 0, candidates: 0, checked: 0, rejected: 0, bought: 0, scanMs: 0, checkMs: 0 };
     this.s = settings;
     configureJupiter(settings);
     this.signer = signer; // keypairSigner (bot) ou phantomSigner, null en simulation
@@ -123,17 +130,23 @@ export class Engine {
   // ------------------------------------------------------------------ scan / entrée
   async scan() {
     const s = this.s;
+    const t0 = Date.now();
     const { tokens, errors } = await discoverTokens({ useGecko: s.useGecko });
     errors.forEach(e => this.log(`Source indisponible — ${e}`, 'warn', 'dex'));
+    for (const [mint, src] of this.hooks.extraTokens?.() || []) if (!tokens.has(mint)) tokens.set(mint, src);
     const now = Date.now();
     for (const [mint, src] of tokens) {
-      if (!this.watch.has(mint) && !this.blacklist.has(mint)) this.watch.set(mint, { src, firstSeen: now, nextCheck: 0 });
+      if (!this.watch.has(mint) && !this.blacklist.has(mint)) this.watch.set(mint, { src, firstSeen: now, nextCheck: 0, checks: 0 });
     }
     // Purge : vieux tokens et liste trop longue
-    for (const [mint, w] of this.watch) if (now - w.firstSeen > (s.ageMaxMin + 5) * 60000) this.watch.delete(mint);
-    while (this.watch.size > 150) this.watch.delete(this.watch.keys().next().value);
+    const watchMax = Number(s.watchMax) || 150;
+    for (const [mint, w] of this.watch) if (now - w.firstSeen > (s.ageMaxMin + 5) * 60000 || w.dead) this.watch.delete(mint);
+    while (this.watch.size > watchMax) this.watch.delete(this.watch.keys().next().value);
 
-    const due = [...this.watch].filter(([, w]) => w.nextCheck <= now).map(([m]) => m).slice(0, 90);
+    // Priorité aux tokens jamais analysés, puis aux plus anciens contrôles.
+    const due = [...this.watch].filter(([, w]) => w.nextCheck <= now)
+      .sort((a, b) => a[1].checks - b[1].checks || a[1].nextCheck - b[1].nextCheck)
+      .map(([m]) => m).slice(0, Number(s.scanBatch) || 90);
     this.lastScan = { t: now, discovered: tokens.size, watching: this.watch.size };
     if (!due.length) return;
 
@@ -144,31 +157,54 @@ export class Engine {
     for (const mint of due) {
       const pair = pairs.get(mint);
       const w = this.watch.get(mint);
-      if (!pair) { w.nextCheck = now + 30_000; continue; }
+      w.checks++;
+      if (!pair) { w.nextCheck = now + 30_000; if (w.checks > 8) w.dead = true; continue; }
       const m = marketCheck(pair, s, now);
+      const boost = this.hooks.scoreBoost?.(pair, m);
+      if (boost?.bonus) { m.score = Math.min(100, m.score + boost.bonus); m.reasons.push(...boost.tags); }
+      m.theme = boost?.theme || null;
+      this.stats.analyzed++;
       this.pushRadar({ mint, pair, src: w.src, ...m, stage: m.pass ? 'candidat' : 'filtré' });
       if (m.pass) passed++;
       if (m.pass && m.score >= s.minScore) candidates.push({ mint, pair, m });
-      else w.nextCheck = now + 20_000; // ré-analyse plus tard (volume/âge évoluent)
+      else {
+        this.stats.filtered++;
+        w.nextCheck = now + 20_000; // ré-analyse plus tard (volume/âge évoluent)
+        // Token mort (plus de 10 min, quasi aucun volume) : on arrête de le suivre.
+        if (m.ageMin > 10 && (pair.volume?.m5 || 0) < 100 && w.checks > 3) w.dead = true;
+      }
     }
+    this.stats.candidates += candidates.length;
+    this.stats.scanMs = Date.now() - t0;
 
     this.log(`Scan : ${tokens.size} tokens découverts, ${due.length} analysés, ${passed} passent les filtres, ${candidates.length} candidat${candidates.length > 1 ? 's' : ''}`, 'info', 'dex');
     candidates.sort((a, b) => b.m.score - a.m.score);
-    for (const c of candidates) {
-      if (!this.running) break;
+    // Contrôles anti-rug en parallèle (par lots), puis achats dans l'ordre du score.
+    const par = Math.max(1, Number(s.parallelChecks) || 1);
+    const queue = candidates.filter(c => !this.positions.some(p => p.mint === c.mint) && !this.busy.has(c.mint));
+    while (queue.length && this.running) {
       if (this.positions.length >= s.maxPositions) break;
-      if (this.positions.some(p => p.mint === c.mint)) continue;
       if (-this.state.dayPnl >= s.dailyLossLimitSol) { this.stop('perte max du jour atteinte'); break; }
-      await this.tryEnter(c, sol);
+      const batch = queue.splice(0, par);
+      const tc = Date.now();
+      const checks = await Promise.all(batch.map(c =>
+        safetyCheck({ pair: c.pair, s, rpc: this.rpc, tokenInfo, rugcheck: rugcheckSummary }).catch(e => ({ pass: false, definitive: false, fails: [e.message], reasons: [], sources: [] }))));
+      this.stats.checkMs = Math.round((Date.now() - tc) / batch.length);
+      for (let i = 0; i < batch.length; i++) {
+        if (!this.running || this.positions.length >= s.maxPositions) break;
+        await this.tryEnter(batch[i], sol, checks[i]);
+      }
     }
   }
 
-  async tryEnter({ mint, pair, m }, solUsdPrice) {
+  async tryEnter({ mint, pair, m }, solUsdPrice, preChecked = null) {
     const s = this.s;
     const sym = pair.baseToken.symbol;
-    const sc = await safetyCheck({ pair, s, rpc: this.rpc, tokenInfo, rugcheck: rugcheckSummary });
+    const sc = preChecked || await safetyCheck({ pair, s, rpc: this.rpc, tokenInfo, rugcheck: rugcheckSummary });
+    this.stats.checked++;
     if (sc.rugcheck) this.log(`${sc.rugcheck.pass ? '✓' : '✗'} ${sym} : ${sc.rugcheck.label}`, sc.rugcheck.pass ? 'ok' : 'warn', 'rug');
     if (!sc.pass) {
+      this.stats.rejected++;
       if (sc.definitive) { this.blacklist.add(mint); this.watch.delete(mint); }
       else if (this.watch.get(mint)) this.watch.get(mint).nextCheck = Date.now() + 45_000; // réessai plus tard
       this.pushRadar({ mint, pair, ...m, fails: [...m.fails, ...sc.fails], reasons: [...m.reasons, ...sc.reasons], stage: sc.definitive ? 'anti-rug ✗' : 'vérif en attente' });
@@ -225,7 +261,9 @@ export class Engine {
         lastPrice: price, entryLiq: pair.liquidity?.usd || null, openedAt: Date.now(), tp1Done: false,
         buySig: r.sig, sells: [],
       };
+      pos.theme = this.radar.find(r => r.mint === mint)?.theme || null;
       this.state.positions.push(pos);
+      this.stats.bought++;
       this.blacklist.add(mint); this.watch.delete(mint);
       this.save();
       this.ensureMonitor();

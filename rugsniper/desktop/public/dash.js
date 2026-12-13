@@ -1,0 +1,380 @@
+/* RugSniper PC — tableau de bord (aucune dépendance). Données : SSE /events ; actions : POST /api/<nom>. */
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const link = u => (/^https?:\/\//i.test(String(u || '')) ? esc(u) : '#');   // jamais de javascript: venu d'un flux
+const fmt = (n, d = 2) => (n == null || !Number.isFinite(+n) ? '—' : (+n).toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d }));
+const usd = n => (n == null ? '—' : n >= 1e6 ? `$${fmt(n / 1e6, 2)}M` : n >= 1e3 ? `$${fmt(n / 1e3, 1)}k` : `$${fmt(n, 0)}`);
+const sgn = (n, d = 2) => (n > 0 ? '+' : '') + fmt(n, d);
+const ago = t => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 60 ? `${s | 0}s` : s < 3600 ? `${(s / 60) | 0}min` : s < 86400 ? `${(s / 3600) | 0}h` : `${(s / 86400) | 0}j`; };
+const hhmm = t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const COL = { pink: '#ff2bd6', green: '#2bff88', cyan: '#22d3ee', yellow: '#facc15', red: '#ff3b6b', violet: '#a78bfa', muted: '#7d86a8' };
+const STAGE = { 'acheté': COL.green, candidat: COL.cyan, 'vérif en attente': COL.yellow, 'anti-rug ✗': COL.red, 'filtré': '#4b5275' };
+// .html = … : ne réécrit le DOM que si le contenu a changé (garde le survol, le défilement et les clics).
+Object.defineProperty(HTMLElement.prototype, 'html', { set(h) { if (this._h !== h) { this._h = h; this.innerHTML = h; } } });
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+let S = null;          // dernier état reçu
+let range = 3600e3;    // fenêtre du graphique SOL
+
+function toast(msg, ms = 3200) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), ms); }
+async function api(name, body = {}) {
+  const r = await fetch(`/api/${name}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-rugsniper': '1' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
+  if (!j.ok) throw new Error(j.error || 'Erreur');
+  return j;
+}
+const act = (name, body, ok) => api(name, body).then(j => { if (ok) toast(ok); return j; }).catch(e => { toast(`⚠ ${e.message}`, 5000); throw e; });
+
+// ------------------------------------------------------------------ canvas
+function ctx2d(cv) {
+  const dpr = devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+  return [c, w, h];
+}
+function lineChart(cv, pts, { color = COL.cyan, axis = true, digits = 2, base = null } = {}) {
+  const [c, w, h] = ctx2d(cv);
+  if (pts.length < 2) { c.fillStyle = COL.muted; c.font = '12px ui-monospace,monospace'; c.fillText('collecte des données…', 10, h / 2); return; }
+  const padL = axis ? 4 : 0, padR = axis ? 58 : 0, padT = 8, padB = axis ? 18 : 4;
+  const t0 = pts[0][0], t1 = pts.at(-1)[0];
+  let lo = Math.min(...pts.map(p => p[1])), hi = Math.max(...pts.map(p => p[1]));
+  if (base != null) { lo = Math.min(lo, base); hi = Math.max(hi, base); }
+  if (hi - lo < 1e-9) { hi += Math.abs(hi) * 0.01 || 1; lo -= Math.abs(lo) * 0.01 || 1; }
+  const m = (hi - lo) * 0.08; lo -= m; hi += m;
+  const X = t => padL + ((t - t0) / (t1 - t0 || 1)) * (w - padL - padR);
+  const Y = v => padT + (1 - (v - lo) / (hi - lo)) * (h - padT - padB);
+  if (axis) {
+    c.strokeStyle = 'rgba(255,255,255,.05)'; c.fillStyle = COL.muted; c.font = '10.5px ui-monospace,monospace'; c.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const v = lo + ((hi - lo) * i) / 4, y = Y(v);
+      c.beginPath(); c.moveTo(padL, y); c.lineTo(w - padR, y); c.stroke();
+      c.fillText(fmt(v, digits), w - padR + 6, y + 3);
+    }
+    for (let i = 0; i <= 3; i++) { const t = t0 + ((t1 - t0) * i) / 3; c.fillText(new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }), Math.min(X(t), w - padR - 34), h - 4); }
+  }
+  if (base != null) { c.setLineDash([4, 4]); c.strokeStyle = 'rgba(255,255,255,.18)'; c.beginPath(); c.moveTo(padL, Y(base)); c.lineTo(w - padR, Y(base)); c.stroke(); c.setLineDash([]); }
+  const g = c.createLinearGradient(0, padT, 0, h - padB); g.addColorStop(0, color + '55'); g.addColorStop(1, color + '00');
+  c.beginPath(); pts.forEach(([t, v], i) => (i ? c.lineTo(X(t), Y(v)) : c.moveTo(X(t), Y(v))));
+  c.lineTo(X(t1), h - padB); c.lineTo(X(t0), h - padB); c.closePath(); c.fillStyle = g; c.fill();
+  c.beginPath(); pts.forEach(([t, v], i) => (i ? c.lineTo(X(t), Y(v)) : c.moveTo(X(t), Y(v))));
+  c.strokeStyle = color; c.lineWidth = 2; c.shadowColor = color; c.shadowBlur = 10; c.stroke(); c.shadowBlur = 0;
+  const [lt, lv] = pts.at(-1); c.fillStyle = color; c.beginPath(); c.arc(X(lt), Y(lv), 3.5, 0, 7); c.fill();
+}
+
+function histogram(cv, radar) {
+  const [c, w, h] = ctx2d(cv);
+  const bins = Array.from({ length: 10 }, () => ({ ok: 0, flt: 0, rug: 0 }));
+  for (const r of radar) {
+    const b = bins[Math.max(0, Math.min(9, Math.floor((r.score || 0) / 10)))];
+    if (r.stage === 'anti-rug ✗') b.rug++; else if (r.stage === 'filtré') b.flt++; else b.ok++;
+  }
+  const max = Math.max(1, ...bins.map(b => b.ok + b.flt + b.rug));
+  const bw = (w - 10) / 10, padB = 18;
+  c.font = '10px ui-monospace,monospace';
+  bins.forEach((b, i) => {
+    let y = h - padB; const x = 5 + i * bw + 3;
+    for (const [k, col] of [['flt', COL.yellow], ['rug', COL.red], ['ok', COL.green]]) {
+      const bh = (b[k] / max) * (h - padB - 12);
+      if (!bh) continue;
+      c.fillStyle = col + (k === 'ok' ? 'dd' : '88'); c.shadowColor = col; c.shadowBlur = k === 'ok' ? 10 : 0;
+      c.fillRect(x, y - bh, bw - 6, bh); y -= bh;
+    }
+    c.shadowBlur = 0; c.fillStyle = COL.muted; c.fillText(i * 10, x + 2, h - 4);
+  });
+  if (S) {
+    const min = S.settings.minScore, x = 5 + (min / 100) * (w - 10);
+    c.strokeStyle = COL.pink; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(x, 4); c.lineTo(x, h - padB); c.stroke(); c.setLineDash([]);
+    c.fillStyle = COL.pink; c.fillText(`seuil ${min}`, Math.min(x + 4, w - 52), 12);
+  }
+}
+
+// ------------------------------------------------------------------ réseau neuronal / carte de liquidité
+const net = { nodes: new Map(), particles: [], hover: null, w: 0, h: 0 };
+const hash = s => { let h = 2166136261; for (const ch of s) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return (h >>> 0) / 4294967296; };
+function hubs() {
+  const themes = S?.themes || [];
+  const heat = new Map((S?.narratives?.themes || []).map(t => [t.id, t.heat]));
+  const w = net.w, h = net.h, cx = w / 2, cy = h / 2;
+  const list = themes.map((t, i) => {
+    const a = (i / themes.length) * Math.PI * 2 - Math.PI / 2;
+    return { ...t, heat: heat.get(t.id) || 0, x: cx + Math.cos(a) * w * 0.4, y: cy + Math.sin(a) * h * 0.38 };
+  });
+  return new Map(list.map(x => [x.id, x]));
+}
+function syncNodes() {
+  const seen = new Set();
+  for (const r of S.radar) {
+    seen.add(r.mint);
+    let n = net.nodes.get(r.mint);
+    if (!n) { n = { mint: r.mint, born: performance.now(), a: hash(r.mint) * Math.PI * 2, d: 0.25 + hash(r.mint + 'd') * 0.75, x: net.w / 2, y: net.h / 2 }; net.nodes.set(r.mint, n); }
+    n.r = r;
+  }
+  for (const [k] of net.nodes) if (!seen.has(k)) net.nodes.delete(k);
+}
+function drawNet(now) {
+  const cv = $('#netCanvas');
+  const [c, w, h] = ctx2d(cv); net.w = w; net.h = h;
+  if (!S) return;
+  const H = hubs(), cx = w / 2, cy = h / 2;
+  const core = { x: cx, y: cy };
+  // grille
+  c.strokeStyle = 'rgba(120,140,255,.04)'; c.lineWidth = 1;
+  for (let x = 0; x < w; x += 32) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); }
+  for (let y = 0; y < h; y += 32) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
+  // hubs ↔ cœur
+  for (const hb of H.values()) {
+    const a = 0.08 + (hb.heat / 100) * 0.5;
+    c.strokeStyle = hb.color + Math.round(a * 255).toString(16).padStart(2, '0'); c.lineWidth = 1 + hb.heat / 40;
+    c.beginPath(); c.moveTo(core.x, core.y); c.lineTo(hb.x, hb.y); c.stroke();
+  }
+  // nœuds
+  const t = now / 1000;
+  for (const n of net.nodes.values()) {
+    const r = n.r, hb = r.theme && H.get(r.theme);
+    const ax = hb ? hb.x : cx, ay = hb ? hb.y : cy;
+    const spread = hb ? Math.min(w, h) * 0.13 : Math.min(w, h) * 0.3;
+    const bonus = r.stage === 'acheté' || r.stage === 'candidat' ? 0.55 : 1;   // les meilleurs se rapprochent du cœur
+    const tx = (hb ? ax + (cx - ax) * (1 - bonus) * 0.6 : ax) + Math.cos(n.a + t * 0.05) * spread * n.d * (hb ? 1 : 1.6);
+    const ty = (hb ? ay + (cy - ay) * (1 - bonus) * 0.6 : ay) + Math.sin(n.a + t * 0.05) * spread * n.d;
+    n.x += (tx - n.x) * 0.05; n.y += (ty - n.y) * 0.05;
+    n.size = 2 + Math.min(11, Math.sqrt((r.liq || 0) / 1500));
+    const to = hb || core;
+    c.strokeStyle = (hb?.color || '#7d86a8') + '22'; c.lineWidth = 0.6;
+    c.beginPath(); c.moveTo(n.x, n.y); c.lineTo(to.x, to.y); c.stroke();
+    if (!reduced && (r.stage === 'candidat' || r.stage === 'acheté') && Math.random() < 0.06) net.particles.push({ from: n, to: core, p: 0, col: STAGE[r.stage] });
+  }
+  for (const n of net.nodes.values()) {
+    const r = n.r, col = STAGE[r.stage] || COL.muted, hb = r.theme && H.get(r.theme);
+    const fade = Math.min(1, (now - n.born) / 600);
+    c.globalAlpha = fade * (r.stage === 'filtré' ? 0.55 : 1);
+    if (r.stage !== 'filtré') { c.shadowColor = col; c.shadowBlur = 14; }
+    c.fillStyle = col; c.beginPath(); c.arc(n.x, n.y, n.size, 0, 7); c.fill(); c.shadowBlur = 0;
+    if (hb) { c.strokeStyle = hb.color; c.lineWidth = 1.2; c.beginPath(); c.arc(n.x, n.y, n.size + 2.5, 0, 7); c.stroke(); }
+    if (r.stage === 'acheté' || (r.stage === 'candidat' && n.size > 5) || net.hover === n) {
+      c.fillStyle = '#e8ecff'; c.font = '600 10.5px ui-monospace,monospace'; c.fillText(String(r.sym).slice(0, 12), n.x + n.size + 4, n.y + 3);
+    }
+    c.globalAlpha = 1;
+  }
+  // particules
+  net.particles = net.particles.filter(p => p.p < 1 && net.nodes.has(p.from.mint));
+  if (net.particles.length > 260) net.particles.splice(0, net.particles.length - 260);
+  for (const p of net.particles) {
+    p.p += 0.012;
+    const x = p.from.x + (p.to.x - p.from.x) * p.p, y = p.from.y + (p.to.y - p.from.y) * p.p;
+    c.fillStyle = p.col; c.shadowColor = p.col; c.shadowBlur = 8; c.beginPath(); c.arc(x, y, 1.7, 0, 7); c.fill();
+  }
+  c.shadowBlur = 0;
+  // hubs
+  for (const hb of H.values()) {
+    const rad = 5 + hb.heat / 9;
+    c.fillStyle = hb.color + '30'; c.beginPath(); c.arc(hb.x, hb.y, rad + 6 + Math.sin(t * 2 + hb.x) * 2, 0, 7); c.fill();
+    c.fillStyle = hb.color; c.shadowColor = hb.color; c.shadowBlur = 16; c.beginPath(); c.arc(hb.x, hb.y, rad, 0, 7); c.fill(); c.shadowBlur = 0;
+    c.fillStyle = hb.heat >= 25 ? '#fff' : COL.muted; c.font = '700 10.5px ui-monospace,monospace';
+    const label = `${hb.label} ${hb.heat ? Math.round(hb.heat) : ''}`.trim();
+    c.fillText(label, hb.x - c.measureText(label).width / 2, hb.y + rad + 15);
+  }
+  // cœur
+  const pr = 16 + Math.sin(t * 3) * 2;
+  const g = c.createRadialGradient(cx, cy, 2, cx, cy, pr * 2.4); g.addColorStop(0, COL.pink + 'cc'); g.addColorStop(1, COL.pink + '00');
+  c.fillStyle = g; c.beginPath(); c.arc(cx, cy, pr * 2.4, 0, 7); c.fill();
+  c.fillStyle = '#fff'; c.beginPath(); c.arc(cx, cy, 6, 0, 7); c.fill();
+  c.fillStyle = '#ffd6f6'; c.font = '800 11px ui-monospace,monospace'; c.fillText(S.running ? 'BOT ACTIF' : 'BOT EN PAUSE', cx - 32, cy + 34);
+}
+function netLoop(now) { try { drawNet(now); } catch (e) { console.error(e); } requestAnimationFrame(netLoop); }
+$('#netCanvas').addEventListener('mousemove', e => {
+  const rect = e.target.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+  let best = null, bd = 18;
+  for (const n of net.nodes.values()) { const d = Math.hypot(n.x - x, n.y - y); if (d < bd + n.size) { bd = d; best = n; } }
+  net.hover = best;
+  const tip = $('#netTip');
+  if (!best) { tip.hidden = true; return; }
+  const r = best.r, th = S.themes.find(t => t.id === r.theme);
+  tip.innerHTML = `<b>${esc(r.sym)}</b> <small class="muted">${esc(r.name)}</small><br>
+    Score <b>${r.score}</b> · <span style="color:${STAGE[r.stage] || '#fff'}">${esc(r.stage)}</span>${th ? ` · <span style="color:${th.color}">${esc(th.label)}</span>` : ''}<br>
+    Liq ${usd(r.liq)} · MC ${usd(r.mcap)} · Vol 5m ${usd(r.vol5)} · ${r.ch5 == null ? '' : sgn(r.ch5, 0) + '%'}<br>
+    <small class="muted">${esc([...(r.fails || []), ...(r.reasons || [])].slice(0, 4).join(' · '))}</small>`;
+  tip.hidden = false;
+  const pr = e.target.parentElement.getBoundingClientRect();
+  tip.style.left = `${Math.min(e.clientX - pr.left + 14, pr.width - 290)}px`; tip.style.top = `${e.clientY - pr.top + 14}px`;
+});
+$('#netCanvas').addEventListener('mouseleave', () => { net.hover = null; $('#netTip').hidden = true; });
+$('#netCanvas').addEventListener('click', () => { if (/^https?:/.test(net.hover?.r.url || '')) open(net.hover.r.url, '_blank', 'noopener'); });
+
+// ------------------------------------------------------------------ rendu
+function chips() {
+  const f = S.feeds || {}, out = [];
+  const pump = f.pump || {};
+  out.push([`pump.fun ${pump.state === 'connecté' ? `${pump.perMin}/min` : pump.state || 'off'}`, pump.state === 'connecté' ? 'ok' : S.settings.pumpLive ? 'ko' : '']);
+  const nw = Object.values(f.news || {}); const nok = nw.filter(x => x.ok).length;
+  out.push([`actu ${nok}/${nw.length || '…'}`, !nw.length ? '' : nok ? 'ok' : 'ko']);
+  const rd = Object.values(f.reddit || {}); const rok = rd.filter(x => x.ok).length;
+  out.push([`reddit ${rok}/${rd.length || '…'}`, !rd.length ? '' : rok ? 'ok' : 'ko']);
+  out.push(['coingecko', f.coingecko?.ok ? 'ok' : f.coingecko?.ok === false ? 'ko' : '']);
+  out.push([`dexscreener ${S.stats.watching || 0} suivis`, S.stats.analyzed ? 'ok' : '']);
+  out.push([S.wallet.exists ? (S.wallet.unlocked ? `wallet ${S.wallet.pubkey.slice(0, 4)}…${S.wallet.pubkey.slice(-4)}` : 'wallet verrouillé') : 'pas de wallet', S.wallet.unlocked ? 'ok' : 'warn']);
+  $('#chips').html = out.map(([t, c]) => `<span class="chip ${c}">${esc(t)}</span>`).join('');
+}
+function render() {
+  if (!S) return;
+  chips();
+  const live = S.mode === 'live';
+  document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === S.mode));
+  const run = $('#btnRun'); run.textContent = S.running ? '■ ARRÊTER' : '▶ DÉMARRER'; run.className = `btn ${S.running ? 'stop' : 'go'}`;
+  $('#pfMode').textContent = live ? 'RÉEL' : 'SIMULATION';
+  // portefeuille
+  const posVal = S.positions.reduce((a, p) => a + (p.valueSol || 0), 0);
+  $('#pfBal').textContent = `${fmt((S.balance || 0) + posVal, 3)} SOL`;
+  const solPx = S.sol.at(-1)?.[1];
+  const pnl = S.tracker.totalPnl || 0;
+  $('#pfPnl').html = `<span class="${pnl >= 0 ? 'pos' : 'neg'}">${sgn(pnl, 3)} SOL</span> <span class="muted">PnL total${solPx ? ` · ≈ $${fmt(((S.balance || 0) + posVal) * solPx, 0)}` : ''} · jour ${sgn(S.dayPnl, 3)}</span>`;
+  lineChart($('#pfSpark'), S.equity, { color: COL.pink, axis: false });
+  $('#pfWin').textContent = S.tracker.winRate == null ? '—' : `${S.tracker.winRate}%`;
+  $('#pfTrades').textContent = S.tracker.trades;
+  $('#pfPos').textContent = `${S.positions.length}/${S.settings.maxPositions}`;
+  // SOL
+  const sol = S.sol.filter(p => p[0] >= Date.now() - range);
+  $('#chPrice').textContent = solPx ? `$${fmt(solPx, 2)}` : '—';
+  if (sol.length > 1) { const ch = (sol.at(-1)[1] / sol[0][1] - 1) * 100; $('#chChange').html = `<span class="${ch >= 0 ? 'pos' : 'neg'}">${sgn(ch)}%</span>`; }
+  lineChart($('#chCanvas'), sol, { color: COL.cyan, digits: 2 });
+  // tracker
+  const tr = S.tracker;
+  $('#trX').textContent = `${fmt(tr.bestX || 0, 2)}X`;
+  $('#trConf').textContent = tr.confidence == null ? '—' : `${tr.confidence}%`;
+  $('#trConfBar').style.width = `${tr.confidence || 0}%`;
+  $('#trStreak').textContent = tr.streak;
+  $('#trLat').textContent = tr.latencyMs ? `${Math.round(tr.latencyMs)} ms` : '—';
+  $('#trRate').textContent = `${tr.perMin} / min`;
+  $('#trAnalyzed').textContent = S.stats.analyzed;
+  $('#trRejected').textContent = S.stats.rejected;
+  $('#trBought').textContent = S.stats.bought;
+  // réseau
+  syncNodes();
+  const cnt = st => S.radar.filter(r => r.stage === st).length;
+  $('#netStats').html = `<span>NŒUDS <b>${S.radar.length}</b></span><span>SUIVIS <b>${S.stats.watching}</b></span><span>CANDIDATS <b>${cnt('candidat') + cnt('acheté')}</b></span><span>ANTI-RUG ✗ <b>${cnt('anti-rug ✗')}</b></span><span>SCAN <b>${S.stats.scanMs ? Math.round(S.stats.scanMs) + ' ms' : '—'}</b></span>`;
+  // équité
+  const eq = S.equity, e0 = eq[0]?.[1], e1 = eq.at(-1)?.[1];
+  $('#eqVal').textContent = e1 == null ? '—' : `${fmt(e1, 3)} SOL`;
+  $('#eqChange').html = e0 ? `<span class="${e1 >= e0 ? 'pos' : 'neg'}">${sgn((e1 / e0 - 1) * 100)}%</span> <span class="muted">depuis le lancement</span>` : '';
+  lineChart($('#eqCanvas'), eq, { color: COL.green, digits: 3, base: e0 });
+  // flux d'ordres
+  $('#flow').html = S.flow.length ? S.flow.map(f => `<div class="it"><span class="tag ${f.side}">${f.side === 'buy' ? 'ACHAT' : 'VENTE'}</span>
+    <div><a class="t" href="${link(f.url)}" target="_blank" rel="noopener" style="color:inherit">${esc(f.sym)}</a> <small>${esc(f.reason)}</small></div>
+    <div style="text-align:right"><b class="t">${fmt(f.sol, 3)}</b><br><small>${f.pnl != null && f.side === 'sell' ? `<span class="${f.pnl >= 0 ? 'pos' : 'neg'}">${sgn(f.pnl, 3)}</span> · ` : ''}${ago(f.t)}</small></div></div>`).join('')
+    : '<small class="muted">Aucun ordre pour l’instant : le bot attend un token qui passe tous les filtres.</small>';
+  histogram($('#histCanvas'), S.radar);
+  // narratives
+  const nth = (S.narratives?.themes || []).slice().sort((a, b) => b.heat - a.heat).slice(0, 9);
+  $('#narr').html = nth.length ? nth.map(t => `<div><div style="display:flex;justify-content:space-between;font-size:12.5px"><span><i class="th" style="background:${t.color}"></i> ${esc(t.label)}</span>
+    <span class="muted" style="font-family:var(--mono)">${t.mentions ? `${Math.round(t.mentions)} mentions · ` : ''}${(t.tokens || []).length} tokens${t.tokens?.length ? ` (${esc(t.tokens.slice(0, 3).join(', '))})` : ''}${t.perf ? ` · ${sgn(t.perf, 0)}%` : ''} · <b style="color:${t.color}">${Math.round(t.heat)}</b></span></div>
+    <div class="heat"><i style="width:${t.heat}%;background:linear-gradient(90deg,${t.color}66,${t.color})"></i></div></div>`).join('')
+    : '<small class="muted">Calcul des narratives…</small>';
+  $('#kw').html = (S.narratives?.keywords || []).slice(0, 18).map(k => `<span>#${esc(k.word)}</span>`).join('');
+  // actualité
+  const themeOf = id => S.themes.find(t => t.id === id);
+  $('#news').classList.add('news');
+  $('#news').html = S.news.length ? S.news.map(n => `<div class="it" style="grid-template-columns:1fr auto"><div><a href="${link(n.link)}" target="_blank" rel="noopener">${esc(n.title)}</a><br>
+    <small>${esc(n.source)}</small> ${(n.themes || []).map(id => themeOf(id)).filter(Boolean).map(t => `<span class="tag" style="background:${t.color}22;color:${t.color}">${esc(t.label)}</span>`).join(' ')}</div><small>${n.t ? ago(n.t) : ''}</small></div>`).join('')
+    : '<small class="muted">Aucune actualité reçue (connexion aux flux RSS en cours ou bloquée).</small>';
+  // positions
+  $('#positions').html = S.positions.length ? S.positions.map(p => `<div class="it"><a class="t" href="${link(p.url)}" target="_blank" rel="noopener" style="color:inherit">${esc(p.sym)}</a>
+    <div><b class="${p.pnlPct >= 0 ? 'pos' : 'neg'}">${p.pnlPct == null ? '…' : sgn(p.pnlPct, 1) + '%'}</b> <small>${fmt(p.solIn, 3)} SOL · ${ago(p.openedAt)}${p.tp1Done ? ' · TP1 ✓' : ''}</small></div>
+    <button class="btn danger" data-sell="${esc(p.id)}">Vendre</button></div>`).join('')
+    : `<small class="muted">Aucune position. ${S.running ? 'Le bot achète seul dès qu’un token passe le score et l’anti-rug.' : 'Démarre le bot pour qu’il trade seul.'}</small>`;
+  // journal
+  const lv = l => (l.level === 'ok' ? 'ok' : l.level === 'err' || l.level === 'error' ? 'err' : l.level === 'warn' ? 'warn' : '');
+  $('#log').html = S.logs.map(l => `<div class="${lv(l)}"><span class="muted">${hhmm(l.t)}</span><span class="svc">${esc(l.svc)}</span><span>${esc(l.msg)}${l.n > 1 ? ` <span class="rep">×${l.n}</span>` : ''}</span></div>`).join('');
+  // légende réseau
+  if (!$('#netLegend').dataset.done) {
+    $('#netLegend').dataset.done = 1;
+    $('#netLegend').innerHTML = Object.entries(STAGE).map(([k, c]) => `<span><i style="background:${c}"></i>${esc(k)}</span>`).join('') + '<span class="muted">· anneau = narrative · taille = liquidité · clic = ouvrir DexScreener</span>';
+  }
+}
+
+// ------------------------------------------------------------------ dialogues
+function dialog(html, onSubmit) {
+  const d = $('#dlg'), f = $('#dlgForm');
+  f.innerHTML = html + '<div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" value="cancel" formnovalidate>Fermer</button><button class="btn go" value="ok" id="dlgOk">Valider</button></div>';
+  if (!onSubmit) f.querySelector('#dlgOk').remove();
+  f.onsubmit = async e => {
+    if (e.submitter?.value !== 'ok') return;
+    e.preventDefault();
+    try { const keep = await onSubmit(new FormData(f)); if (keep !== true) d.close(); } catch { /* toast déjà affiché */ }
+  };
+  d.showModal();
+}
+function walletDialog() {
+  const w = S.wallet;
+  const keep = `<label class="f"><span>Garder déverrouillé sur ce PC (le bot redémarre seul)</span><input type="checkbox" name="keep"${w.remembered ? ' checked' : ''}></label>`;
+  const warn = '<p class="muted" style="font-size:12px">Le bot trade avec SON propre wallet, chiffré par ton mot de passe sur ce PC. Envoie-lui des SOL depuis Phantom. Phantom ne peut pas être piloté automatiquement.</p>';
+  if (!w.exists) {
+    return dialog(`<h3>WALLET DU BOT</h3>${warn}
+      <label class="f"><span>Mot de passe (6 caractères min.)</span><input type="password" name="password" minlength="6" required autocomplete="new-password"></label>
+      <label class="f"><span>Importer une clé privée (vide = créer un nouveau wallet)</span><input type="text" name="secret" autocomplete="off"></label>${keep}`,
+    async fd => {
+      const body = { password: fd.get('password'), keep: !!fd.get('keep') };
+      if (fd.get('secret')) { await act('walletImport', { ...body, secret: fd.get('secret').trim() }, 'Wallet importé'); return; }
+      const { secret } = await act('walletCreate', body, 'Wallet créé');
+      setTimeout(() => dialog(`<h3>SAUVEGARDE TA CLÉ PRIVÉE</h3><p>Note-la hors ligne. Sans elle et sans le mot de passe, les fonds sont perdus.</p><div class="addr">${esc(secret)}</div>`), 50);
+    });
+  }
+  if (!w.unlocked) {
+    return dialog(`<h3>DÉVERROUILLER LE WALLET</h3><div class="addr">${esc(w.pubkey)}</div>
+      <label class="f"><span>Mot de passe</span><input type="password" name="password" required></label>${keep}`,
+    fd => act('walletUnlock', { password: fd.get('password'), keep: !!fd.get('keep') }, 'Wallet déverrouillé'));
+  }
+  dialog(`<h3>WALLET DU BOT</h3><p class="muted">Adresse à alimenter depuis Phantom (réseau Solana) :</p><div class="addr">${esc(w.pubkey)}</div>
+    <p><a href="solana:${esc(w.pubkey)}" class="btn">Ouvrir dans Phantom</a> <button type="button" class="btn" id="cpy">Copier l’adresse</button></p>
+    <fieldset><legend>Retirer vers Phantom</legend>
+      <label class="f"><span>Adresse de destination</span><input type="text" name="to" value="${esc(S.settings.phantomAddress || '')}"></label>
+      <label class="f"><span>Montant SOL (ou « max »)</span><input type="text" name="sol" value="max"></label>
+      <button type="button" class="btn" id="wd">Retirer</button></fieldset>
+    <fieldset><legend>Sécurité</legend><label class="f"><span>Mot de passe (pour exporter)</span><input type="password" name="pw"></label>
+      <button type="button" class="btn" id="exp">Exporter la clé</button> <button type="button" class="btn danger" id="lock">Verrouiller</button></fieldset>`);
+  const f = $('#dlgForm');
+  f.querySelector('#cpy').onclick = () => navigator.clipboard.writeText(w.pubkey).then(() => toast('Adresse copiée'));
+  f.querySelector('#wd').onclick = () => { const fd = new FormData(f); if (confirm(`Retirer ${fd.get('sol')} SOL vers ${fd.get('to')} ?`)) act('withdraw', { to: fd.get('to').trim(), sol: fd.get('sol').trim() }, 'Retrait envoyé'); };
+  f.querySelector('#exp').onclick = () => act('walletExport', { password: new FormData(f).get('pw') }).then(({ secret }) => { f.querySelector('#exp').insertAdjacentHTML('afterend', `<div class="addr" style="margin-top:8px">${esc(secret)}</div>`); });
+  f.querySelector('#lock').onclick = () => act('walletLock', {}, 'Wallet verrouillé').then(() => $('#dlg').close());
+}
+function settingsDialog() {
+  const s = S.settings;
+  const html = S.fields.map(([title, list]) => `<fieldset><legend>${esc(title)}</legend>${list.map(([k, label, type]) => {
+    if (type === 'bool') return `<label class="f"><span>${esc(label)}</span><input type="checkbox" name="${k}"${s[k] ? ' checked' : ''}></label>`;
+    if (type === 'num') return `<label class="f"><span>${esc(label)}</span><input type="number" step="any" name="${k}" value="${esc(s[k])}"></label>`;
+    return `<label class="f"><span>${esc(label)}</span><input type="text" name="${k}" value="${esc(s[k] ?? '')}" autocomplete="off"></label>`;
+  }).join('')}</fieldset>`).join('');
+  dialog(`<h3>RÉGLAGES</h3>${html}<button type="button" class="btn danger" id="rst">Remettre la simulation à zéro</button>`, fd => {
+    const values = {};
+    for (const [, list] of S.fields) for (const [k, , type] of list) values[k] = type === 'bool' ? fd.has(k) : fd.get(k);
+    return act('settings', { values }, 'Réglages enregistrés');
+  });
+  $('#rst').onclick = () => confirm('Remettre la simulation à zéro ?') && act('resetPaper', {}, 'Simulation remise à zéro');
+}
+
+// ------------------------------------------------------------------ événements
+$('#btnRun').onclick = () => (S.running ? act('stop', {}, 'Scan arrêté (les positions restent surveillées)') : act('start', {}, 'Bot démarré'));
+$('#modeSeg').onclick = e => {
+  const m = e.target.dataset.mode; if (!m || m === S.mode) return;
+  if (m === 'live' && !confirm('Mode RÉEL : le bot achète et vend seul avec les SOL de son wallet. Les memecoins sont extrêmement risqués. Continuer ?')) return;
+  act('mode', { mode: m }, m === 'live' ? 'Mode réel activé' : 'Mode simulation');
+};
+$('#btnWallet').onclick = () => S && walletDialog();
+$('#btnSettings').onclick = () => S && settingsDialog();
+$('#btnNews').onclick = () => act('refreshNews', {}, 'Actualité rechargée');
+$('#btnSellAll').onclick = () => confirm('Vendre toutes les positions maintenant ?') && act('sellAll', {}, 'Ventes envoyées');
+$('#btnBuy').onclick = () => { const m = $('#buyMint').value.trim(); if (m) act('buy', { mint: m }, 'Achat envoyé').then(() => { $('#buyMint').value = ''; }); };
+$('#positions').onclick = e => { const id = e.target.dataset.sell; if (id) act('sell', { id }, 'Vente envoyée'); };
+$('#chTabs').innerHTML = [['15 min', 900e3], ['1 h', 3600e3], ['tout', Infinity]].map(([l, v]) => `<button data-r="${v}"${v === range ? ' class="on"' : ''}>${l}</button>`).join('');
+$('#chTabs').onclick = e => { if (!e.target.dataset.r) return; range = Number(e.target.dataset.r); $('#chTabs').querySelectorAll('button').forEach(b => b.classList.toggle('on', b === e.target)); render(); };
+setInterval(() => { $('#clock').textContent = new Date().toLocaleTimeString('fr-FR'); }, 1000);
+addEventListener('resize', () => render());
+
+function connect() {
+  const es = new EventSource('/events');
+  es.onmessage = e => { S = JSON.parse(e.data); render(); };
+  es.onerror = () => { $('#chips').html = '<span class="chip ko">serveur du bot arrêté — relance RugSniper-PC</span>'; };
+}
+fetch('/api/state').then(r => r.json()).then(s => { S = s; render(); }).catch(() => {});
+connect();
+requestAnimationFrame(netLoop);
