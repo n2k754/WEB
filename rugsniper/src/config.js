@@ -18,7 +18,7 @@ export const chainLabel = id => CHAINS.find(c => c.id === id)?.label || id;
 
 export const DEFAULTS = {
   // --- Mode ---
-  settingsVersion: 9,
+  settingsVersion: 10,
   autoStart: true,            // le bot démarre tout seul à l'ouverture de l'app
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
   signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
@@ -45,7 +45,7 @@ export const DEFAULTS = {
   tradeSol: 0.05,             // mise de BASE : le bot l'ajuste à chaque token (conviction, risque, liquidité)
   sizeAuto: true,             // le bot décide de la mise de chaque trade
   maxTradePct: 25,            // un trade ne dépasse jamais X % du capital
-  maxPositions: 8,            // positions ouvertes en même temps
+  maxPositions: 5,            // positions ouvertes en même temps (toujours respecté, même garde-fous désactivés)
   reserveSol: 0.03,           // jamais dépensé (frais réseau)
   dailyLossLimitSol: 0.3,     // coupe-circuit : stop si perte du jour >= ce montant
   slippageBps: 1500,          // 15 %
@@ -141,6 +141,10 @@ export const DEFAULTS = {
   // --- Détection de rug en position ---
   rugLiqDropPct: 35,          // liquidité qui fond de X % depuis l'entrée
   rugTickDropPct: 30,         // chute brutale entre deux ticks
+  rugEarlyExit: true,         // pump.fun : vendre AVANT le rug (gros vendeur, réserve qui se vide, créateur qui vend)
+  rugWhaleSellPct: 12,        // un seul portefeuille vend ≥ X % de la réserve SOL en 30 s → sortie
+  rugNetOutPct: 20,           // ≥ X % de la réserve SOL sortie (ventes − achats) en 30 s → sortie
+  devSellExitPct: 5,          // le créateur vend ≥ X % de ses tokens → sortie immédiate
   rugSellPressure: 3,         // ventes 5 min > X × achats et position perdante
 };
 
@@ -155,6 +159,8 @@ const MIGRATIONS = {
   8: { scanSec: [4, 2], pollSec: [2, 1] },
   7: { minScore: [55, 62], minRewardRisk: [2, 2.5] },
   // 9 : priorité aux memecoins Solana (les autres chaînes et les actions US sont coupées, réactivables dans Réglages)
+  // 10 : bot de sniping, 5 positions simultanées max
+  10: { maxPositions: [8, 5] },
   9: { chain_base: [true, false], chain_bsc: [true, false], chain_ethereum: [true, false], chain_arbitrum: [true, false],
     chain_polygon: [true, false], chain_avalanche: [true, false], chain_optimism: [true, false], stocksOn: [true, false] },
 };
@@ -297,6 +303,10 @@ export const FIELDS = [
   ['Détection de rug (sortie d’urgence)', [
     ['rugLiqDropPct', 'Liquidité retirée (%)', 'num'],
     ['rugTickDropPct', 'Chute brutale en 1 tick (%)', 'num'],
+    ['rugEarlyExit', 'pump.fun : vendre avant le rug (gros vendeurs, réserve qui se vide)', 'bool'],
+    ['rugWhaleSellPct', 'Un portefeuille vend ≥ X % de la réserve en 30 s', 'num'],
+    ['rugNetOutPct', 'Réserve sortie ≥ X % en 30 s', 'num'],
+    ['devSellExitPct', 'Le créateur vend ≥ X % de ses tokens → sortie', 'num'],
     ['rugSellPressure', 'Pression vendeuse (× achats)', 'num'],
   ]],
 ];

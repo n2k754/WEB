@@ -528,7 +528,7 @@ function render() {
     const solPx = S.sol?.at(-1)?.[1];
     kpis = [['Argent disponible', `${fmt(S.balance, 3)} SOL`, solPx ? `≈ ${usd(S.balance * solPx)}` : ''],
       ['Gain aujourd’hui', `<span class="${cls(S.dayPnl)}">${sgn(S.dayPnl, 3)} SOL</span>`, ''],
-      ['Positions', S.positions.length, ''],
+      ['Positions', `${S.positions.length}/${S.capital?.slots ?? '—'}`, S.capital?.slots ? 'max en même temps' : ''],
       ['Tokens suivis', S.stats?.watching ?? all.length, S.tracker?.perMin ? `${S.tracker.perMin}/min analysés` : '']];
   } else if (m === 'stocks') {
     const st = S.stocks || {};

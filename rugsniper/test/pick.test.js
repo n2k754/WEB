@@ -51,9 +51,11 @@ test('fenêtre glissante : les vieux rangs sortent du classement', () => {
   assert.equal(book.quantile(0.5), 60);
 });
 
-test('garde-fous désactivés : seul l’argent disponible limite le nombre de positions', () => {
+test('garde-fous désactivés : tout le capital est utilisable, mais jamais plus de maxPositions (5)', () => {
   const s = { ...DEFAULTS, riskLimits: false, tradeSol: 0.05, reserveSol: 0.03 };
-  assert.equal(capitalSlots(50, s), Math.floor((50 - 0.03) / Math.max(minStakeSol(s), 0.05)));   // bien plus que maxPositions
-  assert.ok(capitalSlots(50, s) > s.maxPositions);
+  assert.equal(DEFAULTS.maxPositions, 5);
+  assert.equal(capitalSlots(50, s), 5);
+  assert.equal(capitalSlots(0.2, s), 3);                          // 0,17 SOL investissable à 100 % : 3 mises (70 % : 2)
+  assert.equal(capitalSlots(0.2, { ...s, riskLimits: true }), 2);
   assert.equal(capitalSlots(0.06, s), 1);
 });

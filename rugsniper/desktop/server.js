@@ -386,7 +386,7 @@ server.on('error', e => {
   process.exit(1);
 });
 server.listen(PORT, '127.0.0.1', async () => {
-  console.log(`\n  RugSniper PC est lancé → http://localhost:${PORT}\n  (laisse cette fenêtre ouverte ; Ctrl+C pour arrêter)\n`);
+  console.log(`\n  RugSniper est lancé → http://localhost:${PORT}\n  (laisse cette fenêtre ouverte ; Ctrl+C pour arrêter)\n`);
   if (process.env.RUGSNIPER_OFFLINE) return;   // tests : aucun accès réseau
   feeds.start();
   syncBtc();

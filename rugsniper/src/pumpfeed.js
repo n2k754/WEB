@@ -183,7 +183,7 @@ export class PumpFeed {
       txns: { m5: { buys, sells: w5.length - buys }, h1: { buys: T.trades.filter(x => x.b).length, sells: T.trades.filter(x => !x.b).length } },
       priceChange: { m5: Math.round((T.price / p0 - 1) * 1000) / 10 },
       pairCreatedAt: T.created, marketCap: mcap, fdv: mcap, info: {},
-      live: { t: T.last, devSoldPct: Math.round(T.devSoldPct), buyers5: new Set(w5.filter(x => x.b).map(x => x.who)).size, curvePct: Math.min(100, Math.round((realSol / 85) * 100)) },
+      live: { t: T.last, devSoldPct: Math.round(T.devSoldPct), buyers5: new Set(w5.filter(x => x.b).map(x => x.who)).size, curvePct: Math.min(100, Math.round((realSol / 85) * 100)), ...flow30(T, now, realSol) },
     };
   }
 
@@ -198,4 +198,21 @@ export class PumpFeed {
     }
     return out;
   }
+}
+
+/**
+ * Flux des 30 dernières secondes, en % de la réserve SOL réelle de la courbe (avant ces ventes) :
+ * bigSell30 = plus grosse vente cumulée d'un seul portefeuille, netOut30 = ventes − achats.
+ */
+export function flow30(T, now, realSol) {
+  const w = T.trades.filter(x => now - x.t < 30_000);
+  const byWho = new Map();
+  let sold = 0, bought = 0;
+  for (const x of w) {
+    if (x.b) bought += x.sol;
+    else { sold += x.sol; byWho.set(x.who, (byWho.get(x.who) || 0) + x.sol); }
+  }
+  const base = Math.max(0.5, realSol + sold - bought);   // réserve d'il y a 30 s (au moins 0,5 SOL : pas d'alerte sur une courbe vide)
+  const big = Math.max(0, ...byWho.values());
+  return { bigSell30: Math.round((big / base) * 100), netOut30: Math.max(0, Math.round(((sold - bought) / base) * 100)) };
 }

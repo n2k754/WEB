@@ -85,7 +85,17 @@ Même bot, mais sur ton ordinateur, avec un tableau de bord néon multi-panneaux
 2. Télécharge le projet en ZIP : https://github.com/n2k754/web/archive/refs/heads/claude/adoring-wright-3zpgtz.zip, puis dézippe-le.
 3. Double-clique **`RugSniper-PC.bat`**. La première fois, il installe ses composants (1 à 2 min), puis ouvre http://localhost:7777.
 
-Sur Mac : double-clique `RugSniper-PC.command` (clic droit → Ouvrir la première fois). En ligne de commande : `cd rugsniper && npm install --omit=dev && npm run pc`.
+**Installation sur Mac (MacBook Air / Pro, puce Apple M1 à M4 ou Intel)**
+1. Installe **Node.js LTS** : https://nodejs.org/fr/download, le fichier « macOS Installer (.pkg) ».
+2. Dézippe le projet : il donne un dossier `RugSniper`.
+3. Double-clique **`RugSniper-Mac.command`**. Si macOS refuse (« développeur non identifié ») :
+   - ouvre **Réglages Système → Confidentialité et sécurité**, puis clique **Ouvrir quand même** en bas, à côté de RugSniper-Mac.command ;
+   - ou ouvre le Terminal, tape `bash ` (avec l'espace), glisse le fichier `RugSniper-Mac.command` dans la fenêtre, puis appuie sur Entrée.
+4. La première fois, il installe ses composants (1 à 2 min), puis ouvre http://localhost:7777 dans Safari ou Chrome.
+
+Pendant que le bot tourne, le Mac ne se met pas en veille (`caffeinate`). Garde la fenêtre Terminal ouverte : la fermer arrête le bot. Sur batterie, rabattre l'écran endort quand même le Mac, donc branche le chargeur. Relancer le fichier quand le bot tourne déjà ouvre simplement le tableau de bord. L'affichage s'adapte aux écrans de MacBook 13 et 14 pouces.
+
+En ligne de commande (Mac ou Linux) : `cd rugsniper && npm install --omit=dev && npm run pc`.
 
 **Vue « cerveau » (écran d’accueil)**
 http://localhost:7777 ouvre une vue simple, pensée pour être comprise d’un coup d’œil :
@@ -128,6 +138,17 @@ Le bot analyse en continu tous les memecoins Solana qu'il trouve, en deux famill
 Les deux familles passent ensuite par le même circuit : qualité, analyse technique, timing, anti-rug, gain/risque, classement et mode sélectif. Les sorties sont les mêmes aussi : stop, prises de profit, suiveur, sortie d'urgence en cas de rug ou de vente du créateur. Dans la vue cerveau, un anneau orange marque les tendances.
 
 Réglages → « Chasse : tous les memecoins Solana » : activer ou désactiver chaque chasse, et ajuster les seuils des tendances.
+
+## Vendre avant le rug (pump.fun, trade par trade) et 5 positions max
+
+Sur chaque token pump.fun en position, le bot regarde chaque trade et vend **immédiatement**, sans attendre que le prix s'effondre, si :
+- **un seul portefeuille** revend au moins 12 % de la réserve SOL de la courbe en 30 s (un initié ou une baleine qui sort, `rugWhaleSellPct`) ;
+- **la foule** vide la réserve : ventes moins achats d'au moins 20 % de la réserve en 30 s (`rugNetOutPct`) ;
+- **le créateur** vend au moins 5 % de ses tokens (`devSellExitPct`). En mode sélectif, la moindre vente du créateur (1 %) empêche l'achat.
+
+Les mêmes signaux empêchent d'acheter un token qu'on est en train de vider. S'y ajoutent les sorties d'urgence classiques : liquidité retirée, chute brutale, pression vendeuse. Réglages → « Détection de rug ».
+
+**5 positions simultanées au maximum** (`maxPositions`, 5 par défaut). Ce plafond est toujours respecté, même avec les garde-fous désactivés. Avec un petit capital, le bot en ouvre moins : chaque mise doit rester rentable malgré les frais.
 
 ## Mode très sélectif et « Est-ce que ça marche ? »
 

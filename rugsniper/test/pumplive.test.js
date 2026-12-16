@@ -126,15 +126,15 @@ test('scan : un token pump.fun tout neuf est analysé avec le flux, sans DexScre
   const r = e.radar.find(x => x.mint === MINT);
   assert.ok(r, 'analysé');
   assert.ok(r.reasons.some(x => /pump\.fun en direct/.test(x)), JSON.stringify(r.reasons));
-  // petite vente du créateur (15 %) : le token n'est plus acheté (refus à l'analyse)
-  trade(feed, Date.now(), 'sell', DEV, 35, 4_500_000);
+  // petite vente du créateur (3 %) : le token n'est plus acheté (refus à l'analyse, mode sélectif)
+  trade(feed, Date.now(), 'sell', DEV, 35, 900_000);
   e.watch.get(MINT).nextCheck = 0;
   e.radar = [];
   await e.scan();
   const r2 = e.radar.find(x => x.mint === MINT);
-  assert.ok(r2 && r2.fails.some(x => /créateur a vendu 15%/.test(x)), 'refusé : ' + JSON.stringify(r2?.fails));
-  // grosse vente (au-delà de 20 %) : token écarté tout de suite, sans attendre le scan
-  trade(feed, Date.now(), 'sell', DEV, 34, 10_000_000);
+  assert.ok(r2 && r2.fails.some(x => /créateur a vendu 3%/.test(x)), 'refusé : ' + JSON.stringify(r2?.fails));
+  // vente plus grosse (≥ devSellExitPct, 5 %) : token écarté tout de suite, sans attendre le scan
+  trade(feed, Date.now(), 'sell', DEV, 34, 900_000);
   assert.ok(e.blacklist.has(MINT) && !e.watch.has(MINT));
   e.running = false; e.dispose();
 });
@@ -189,4 +189,43 @@ test('réel : PumpPortal indisponible → Jupiter ; ordre déjà envoyé → jam
   off.t.s.pumpTrade = false;
   await off.t.buy(MINT, 0.1, 1e-7, { dex: 'pumpfun' });
   assert.equal(off.calls.pp.length, 0, 'réglage coupé : Jupiter seulement');
+});
+
+// ------------------------------------------------------------------ vendre AVANT le rug
+test('anti-rug : un gros portefeuille ou la foule qui vide la réserve → sortie immédiate, et pas d’achat', async () => {
+  const { exitDecision } = await import('../src/risk.js');
+  const feed = new PumpFeed({});
+  const t0 = Date.now() - 20_000;
+  create(feed, t0, 40);                                              // 10 SOL réels dans la courbe
+  for (let i = 1; i <= 6; i++) trade(feed, t0 + i * 1000, 'buy', 'B' + i, 40 + i * 0.5, 1_000_000, 0.5);   // 13 SOL
+  const calm = feed.pairOf(MINT, 150, t0 + 7000);
+  assert.equal(calm.live.bigSell30, 0); assert.equal(calm.live.netOut30, 0);
+  const pos = { entryPrice: Number(calm.priceNative), peakPrice: Number(calm.priceNative), lastPrice: Number(calm.priceNative), openedAt: t0, entryLiq: calm.liquidity.usd };
+  assert.equal(exitDecision(pos, calm, Number(calm.priceNative), DEFAULTS, t0 + 7000), null, 'rien d’anormal : on garde');
+  // un seul portefeuille revend 2,5 SOL (≈ 19 % de la réserve) en quelques secondes
+  trade(feed, t0 + 9000, 'sell', 'WHALE', 41.75, 5_000_000, 1.25);
+  trade(feed, t0 + 10000, 'sell', 'WHALE', 40.5, 5_000_000, 1.25);
+  const dump = feed.pairOf(MINT, 150, t0 + 10000);
+  assert.ok(dump.live.bigSell30 >= 12, `gros vendeur ${dump.live.bigSell30}%`);
+  const d = exitDecision(pos, dump, Number(dump.priceNative), DEFAULTS, t0 + 10000);
+  assert.ok(d?.urgent && /ANTI-RUG : un portefeuille vend/.test(d.reason), JSON.stringify(d));
+  assert.equal(exitDecision(pos, dump, Number(dump.priceNative), { ...DEFAULTS, rugEarlyExit: false }, t0 + 10000)?.reason?.startsWith('ANTI-RUG') ?? false, false, 'désactivable');
+  // la foule : beaucoup de petits vendeurs différents
+  const feed2 = new PumpFeed({});
+  create(feed2, t0, 40);
+  for (let i = 1; i <= 6; i++) trade(feed2, t0 + i * 1000, 'buy', 'B' + i, 40 + i * 0.5, 1_000_000, 0.5);
+  for (let i = 0; i < 10; i++) trade(feed2, t0 + 8000 + i * 200, 'sell', 'S' + i, 43 - (i + 1) * 0.7, 1_000_000, 0.7);
+  const crowd = feed2.pairOf(MINT, 150, t0 + 10000);
+  assert.ok(crowd.live.netOut30 >= 20 && crowd.live.bigSell30 < 12, JSON.stringify(crowd.live));
+  assert.ok(exitDecision(pos, crowd, Number(crowd.priceNative), DEFAULTS, t0 + 10000)?.urgent);
+  assert.match(exitDecision({ ...pos, entryLiq: null, lastPrice: null }, crowd, Number(crowd.priceNative), DEFAULTS, t0 + 10000)?.reason || '', /réserve sortie/);
+  // à l'entrée : le bot n'achète pas un token qu'on est en train de vider
+  const e = engineWith(feed, { discoverSec: 3600 });
+  e.lastDiscover = Date.now(); e.running = true;
+  e.watch.set(MINT, { src: 'pump.fun live', chain: 'solana', firstSeen: Date.now(), nextCheck: 0 });
+  try {
+    await e.scan();
+    const r = e.radar.find(x => x.mint === MINT);
+    assert.ok(r?.fails.some(f => /on vide la réserve/.test(f)), JSON.stringify(r?.fails));
+  } finally { e.running = false; e.dispose(); }
 });

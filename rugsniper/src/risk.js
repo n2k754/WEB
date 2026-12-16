@@ -156,6 +156,14 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
   if (pnl < 0 && sells > Math.max(10, buys * s.rugSellPressure))
     return { pct: 100, reason: `RUG : pression vendeuse ${sells}V/${buys}A`, urgent: true };
 
+  // 1 bis. pump.fun trade par trade : vendre AVANT le rug (un gros portefeuille ou la foule vide la réserve)
+  const L = pair?.live;
+  if (L && s.rugEarlyExit !== false) {
+    const whale = Number(s.rugWhaleSellPct) || 12, out = Number(s.rugNetOutPct) || 20;
+    if ((L.bigSell30 ?? 0) >= whale) return { pct: 100, reason: `ANTI-RUG : un portefeuille vend ${L.bigSell30}% de la réserve en 30 s`, urgent: true };
+    if ((L.netOut30 ?? 0) >= out) return { pct: 100, reason: `ANTI-RUG : ${L.netOut30}% de la réserve sortie en 30 s`, urgent: true };
+  }
+
   // Plan décidé par le bot à l'entrée (sinon : seuils fixes des Réglages).
   const x = s.autoPrice !== false && pos.plan ? pos.plan : null;
   const stopLoss = x ? x.stopPct : s.stopLossPct;

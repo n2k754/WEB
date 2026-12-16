@@ -122,9 +122,9 @@ test('garde-fou : BLOCK → aucun achat et alerte envoyée, PASS → achats repr
   e.running = false; e.dispose();
 });
 
-test('garde-fous désactivés (par défaut) : pas de plafond de positions, de trades/jour ni de perte du jour', async () => {
+test('garde-fous désactivés (par défaut) : pas de limite de trades/jour ni de perte du jour, plafond de positions respecté', async () => {
   store.clear();
-  const s = { ...DEFAULTS, riskLimits: false, useRugcheck: false, useGecko: false, maxPositions: 2, maxPerChainPct: 50, confirmScans: 0, maxTradesPerDay: 1, dailyLossLimitSol: 0.01 };
+  const s = { ...DEFAULTS, riskLimits: false, useRugcheck: false, useGecko: false, maxPositions: 3, maxPerChainPct: 50, confirmScans: 0, maxTradesPerDay: 1, dailyLossLimitSol: 0.01 };
   assert.equal(CFG.DEFAULTS.riskLimits, false);
   const e = new Engine({ settings: s });
   e.state.dayPnl = -0.5;                                             // bien au-delà de la « perte max du jour »
@@ -133,7 +133,7 @@ test('garde-fous désactivés (par défaut) : pas de plafond de positions, de tr
     await e.scan();
     for (let i = 0; i < 100 && e.analyzing.size; i++) await new Promise(r => setTimeout(r, 20));
     assert.ok(e.running, 'le bot ne s’arrête pas sur la perte du jour');
-    assert.ok(e.positions.length > 2, `plus de positions que maxPositions : ${e.positions.length}`);
+    assert.ok(e.positions.length >= 2 && e.positions.length <= 3, `positions ${e.positions.length} (max 3)`);
     assert.equal(e.gate.pass, true);
     assert.ok(!e.radar.some(r => r.stage === 'garde-fou ⛔'));
   } finally { e.running = false; e.dispose(); }
