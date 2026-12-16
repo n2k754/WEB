@@ -12,7 +12,7 @@ openurl() { open "$1" 2>/dev/null || xdg-open "$1" 2>/dev/null; }
 
 # Un double-clic dans le Finder n'a pas le PATH du Terminal : on ajoute les emplacements habituels de Node.js
 # (installeur officiel, Homebrew sur puce Apple ou Intel, nvm, Volta).
-export PATH="/usr/local/bin:/opt/homebrew/bin:$HOME/.volta/bin:$PATH"
+export PATH="$DIR/node/bin:/usr/local/bin:/opt/homebrew/bin:$HOME/.volta/bin:$PATH"   # $DIR/node : Node.js installé par install-mac.sh
 if ! command -v node >/dev/null 2>&1 && [ -s "$HOME/.nvm/nvm.sh" ]; then . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1; fi
 
 # Fichiers téléchargés : macOS les marque « en quarantaine » et peut refuser de les lancer.
@@ -25,6 +25,9 @@ echo "  ----------------------------------------------"
 if ! command -v node >/dev/null 2>&1; then
   echo ""
   echo "  Node.js n'est pas installé sur ce Mac."
+  echo "  Le plus simple : colle cette commande dans le Terminal, elle installe tout :"
+  echo "    curl -fsSL https://raw.githubusercontent.com/n2k754/web/claude/adoring-wright-3zpgtz/install-mac.sh | bash"
+  echo "  Ou à la main :"
   echo "  1. Sur la page qui s'ouvre, télécharge le « macOS Installer (.pkg) », version LTS."
   echo "  2. Installe-le (double-clic, Continuer, Installer)."
   echo "  3. Relance ce fichier."

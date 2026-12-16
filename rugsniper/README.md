@@ -86,10 +86,26 @@ Même bot, mais sur ton ordinateur, avec un tableau de bord néon multi-panneaux
 3. Double-clique **`RugSniper-PC.bat`**. La première fois, il installe ses composants (1 à 2 min), puis ouvre http://localhost:7777.
 
 **Installation sur Mac (MacBook Air / Pro, puce Apple M1 à M4 ou Intel)**
+
+Méthode recommandée : elle évite le message de macOS « Apple n'a pas pu confirmer… protéger votre Mac ». Ouvre le **Terminal** (Cmd + Espace, tape « Terminal », Entrée), colle cette ligne, puis appuie sur Entrée :
+
+```
+curl -fsSL https://raw.githubusercontent.com/n2k754/web/claude/adoring-wright-3zpgtz/install-mac.sh | bash
+```
+
+Le script (`install-mac.sh`, à la racine du dépôt) :
+- installe RugSniper dans `~/RugSniper` ;
+- installe Node.js dans `~/RugSniper/node` si le Mac ne l'a pas : sans mot de passe, et après vérification de l'empreinte officielle ;
+- crée **RugSniper** sur le Bureau, puis lance le bot.
+
+Ensuite, un double-clic sur **RugSniper** (Bureau) suffit. Pour mettre à jour, relance la même ligne. Le wallet et les réglages (`rugsniper/data`) sont conservés. macOS bloque les fichiers téléchargés par un navigateur, mais pas ceux que le Terminal télécharge ou crée.
+
+Méthode manuelle (zip) :
 1. Installe **Node.js LTS** : https://nodejs.org/fr/download, le fichier « macOS Installer (.pkg) ».
 2. Dézippe le projet : il donne un dossier `RugSniper`.
 3. Double-clique **`RugSniper-Mac.command`**. Si macOS refuse (« développeur non identifié ») :
    - ouvre **Réglages Système → Confidentialité et sécurité**, puis clique **Ouvrir quand même** en bas, à côté de RugSniper-Mac.command ;
+   - ou, dans le Terminal : `xattr -cr ~/Downloads/RugSniper` (retire la quarantaine du dossier dézippé), puis double-clic ;
    - ou ouvre le Terminal, tape `bash ` (avec l'espace), glisse le fichier `RugSniper-Mac.command` dans la fenêtre, puis appuie sur Entrée.
 4. La première fois, il installe ses composants (1 à 2 min), puis ouvre http://localhost:7777 dans Safari ou Chrome.
 
