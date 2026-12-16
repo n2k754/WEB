@@ -12,14 +12,23 @@
 #   4. lance le bot.
 # Tout le script est dans une fonction : avec « curl | bash », rien ne s'exécute avant d'être entièrement téléchargé.
 
+# N'efface que le dossier créé par mktemp ci-dessous, jamais autre chose.
+rs_cleanup() {
+  case "$RS_TMP" in
+    */rugsniper.??????) [ -d "$RS_TMP" ] && rm -rf "$RS_TMP" ;;
+  esac
+}
+
 main() {
   set -e
   local BRANCH="claude/adoring-wright-3zpgtz"
   local ZIP_URL="https://codeload.github.com/n2k754/web/zip/refs/heads/$BRANCH"
   local NODE_LINE="latest-v22.x"
   local DEST="${RUGSNIPER_HOME:-$HOME/RugSniper}"
-  local TMP; TMP="$(mktemp -d "${TMPDIR:-/tmp}/rugsniper.XXXXXX")"
-  trap 'rm -rf "$TMP"' EXIT
+  # Dossier temporaire à nous : variable globale (le nettoyage de fin la lit encore après main) et vérifiée avant effacement.
+  RS_TMP="$(mktemp -d "${TMPDIR:-/tmp}/rugsniper.XXXXXX")"
+  trap rs_cleanup EXIT
+  local TMP="$RS_TMP"
 
   echo ""
   echo "  RugSniper · installation"
@@ -91,6 +100,7 @@ EOF
 
   echo ""
   echo "  Installation terminée. Lancement du bot…"
+  rs_cleanup   # exec ci-dessous ne passe pas par le nettoyage de fin
   [ -n "$RUGSNIPER_NO_LAUNCH" ] && return 0
   # Le Terminal reste attaché à la fenêtre (pas au téléchargement) : le bot tourne jusqu'à ce qu'on ferme la fenêtre.
   if [ -r /dev/tty ]; then exec "$DEST/RugSniper-Mac.command" < /dev/tty; else exec "$DEST/RugSniper-Mac.command"; fi
