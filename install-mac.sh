@@ -103,7 +103,7 @@ EOF
   rs_cleanup   # exec ci-dessous ne passe pas par le nettoyage de fin
   [ -n "$RUGSNIPER_NO_LAUNCH" ] && return 0
   # Le Terminal reste attaché à la fenêtre (pas au téléchargement) : le bot tourne jusqu'à ce qu'on ferme la fenêtre.
-  if [ -r /dev/tty ]; then exec "$DEST/RugSniper-Mac.command" < /dev/tty; else exec "$DEST/RugSniper-Mac.command"; fi
+  if (: < /dev/tty) 2>/dev/null; then exec "$DEST/RugSniper-Mac.command" < /dev/tty; else exec "$DEST/RugSniper-Mac.command"; fi
 }
 
 main "$@"
