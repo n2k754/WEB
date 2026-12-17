@@ -569,12 +569,81 @@ function render() {
     + (isCrypto(m) ? `<span><i style="background:transparent;border:2px solid #ff9f43;width:12px;height:12px"></i>Tendance (${all.filter(n => n.kind === 'trend').length})</span>` : '');
   $('#count').html = `${all.length} neurone${all.length > 1 ? 's' : ''}<br>${S.feeds?.pump?.status && isCrypto(m) ? `pump.fun : ${esc(S.feeds.pump.status)}` : ''}`;
   renderPositions(m);
+  renderWhy(m);
   renderPerf(m);
   renderJournal(m);
   renderDetail();
 }
 
 // « Est-ce que ça marche ? » : chiffres réels des trades terminés, frais compris
+// ------------------------------------------------------------------ « Pourquoi il n'achète pas ? »
+// Diagnostic en clair : d'abord ce qui peut BLOQUER le bot (arrêt, wallet, solde, places, connexions),
+// sinon les filtres qui écartent les memecoins en ce moment, et ceux qui sont passés tout près.
+const WHY = [
+  [/aucune source anti-rug|anti-rug.*injoignable|RugCheck.*(injoignable|délai)/i, 'vérification anti-rug impossible (connexion)'],
+  [/pas un memecoin pump\.fun/, 'pas un memecoin pump.fun'],
+  [/créateur a vendu/, 'le créateur vend ses tokens'],
+  [/vide la réserve/, 'de gros vendeurs vident la réserve'],
+  [/vol5m|vs l'heure/, 'pas assez de volume'],
+  [/achats\/5m/, 'pas assez d’acheteurs'],
+  [/ratio A\/V/, 'trop de vendeurs face aux acheteurs'],
+  [/^mcap/, 'capitalisation hors de la zone visée'],
+  [/^liq/, 'pas assez d’argent dans le pool (dur à revendre)'],
+  [/^(5m|1h) -/, 'prix en baisse'],
+  [/^(5m|1h) \d/, 'déjà trop monté (risque d’acheter le sommet)'],
+  [/^âge/, 'âge hors de la zone visée'],
+  [/technique|RSI|MACD/i, 'analyse technique défavorable'],
+  [/gain\/risque|R:R|< \d/, 'gain possible trop faible par rapport au risque'],
+  [/qualité|faux volume|wash/i, 'volume suspect (faux volume)'],
+];
+const whyOf = f => (WHY.find(([re]) => re.test(f)) || [null, String(f).replace(/\s*\(.*$/, '')])[1];
+let onSince = 0;
+function renderWhy(m) {
+  const box = $('#why');
+  const show = isCrypto(m) && !!S.funnel;
+  box.style.display = show ? '' : 'none';
+  if (!show) return;
+  const on = !!S.market?.on;
+  if (!on) onSince = 0; else if (!onSince) onSince = Date.now();
+  const live = S.mode === 'live';
+  const slots = S.capital?.slots || S.settings.maxPositions || 5;
+  const F = S.funnel, analysed = F.analysed || 0, passed = analysed - (F.filtered || 0);
+  const stages = {}; for (const r of S.radar || []) stages[r.stage] = (stages[r.stage] || 0) + 1;
+  const noRug = (S.radar || []).filter(r => r.stage === 'vérif en attente' && r.fails.some(f => /aucune source anti-rug|injoignable|délai/i.test(f))).length;
+  const pump = S.feeds?.pump?.state;
+  // 1) blocages (réponse « c'est un problème »)
+  const problems = [];
+  if (!on) problems.push('Le bot est <b>arrêté</b> : appuie sur DÉMARRER.');
+  if (live && !S.wallet?.unlocked) problems.push('Mode réel, mais le <b>wallet est verrouillé</b> : déverrouille-le (vue experte → Wallet).');
+  if (live && S.balance != null && S.balance < (S.capital?.minStake || 0.05) + (Number(S.settings.reserveSol) || 0)) problems.push(`Mode réel, mais le <b>solde est trop faible</b> (${fmt(S.balance, 3)} SOL) : il faut au moins ${fmt((S.capital?.minStake || 0.05) + (Number(S.settings.reserveSol) || 0), 3)} SOL.`);
+  if (on && S.positions.length >= slots) problems.push(`<b>Toutes les places sont prises</b> (${S.positions.length}/${slots} positions) : il attend une vente pour racheter.`);
+  if (on && S.settings.pumpLive !== false && pump && pump !== 'connecté') problems.push(`Flux pump.fun en direct : <b>${esc(pump)}</b>. Sans lui, il ne voit pas les nouveaux tokens à la seconde (vérifie la connexion internet).`);
+  if (noRug) problems.push(`<b>${noRug} memecoin${noRug > 1 ? 's' : ''} prêt${noRug > 1 ? 's' : ''} à acheter</b> mais la vérification anti-rug n’a pas pu se faire (RugCheck ou Jupiter injoignable). Le bot n’achète jamais sans elle.`);
+  if (on && onSince && Date.now() - onSince > 60_000 && !analysed) problems.push('<b>Aucune donnée reçue</b> depuis 1 min : DexScreener est peut-être injoignable (connexion, VPN, pare-feu).');
+  // 2) filtres : raisons les plus fréquentes et tokens passés tout près
+  const count = new Map();
+  for (const r of (S.radar || []).filter(r => r.stage === 'filtré' || /✗|insuffisant/.test(r.stage))) for (const f of new Set(r.fails.map(whyOf))) count.set(f, (count.get(f) || 0) + 1);
+  const total = (S.radar || []).filter(r => r.stage === 'filtré' || /✗|insuffisant/.test(r.stage)).length || 1;
+  const top = [...count].sort((a, b) => b[1] - a[1]).slice(0, 4);
+  const near = (S.radar || []).filter(r => r.fails.length && !r.fails.some(f => /pump\.fun|créateur|réserve/.test(f)))
+    .sort((a, b) => a.fails.length - b.fails.length || b.score - a.score).slice(0, 3);
+  const sel = S.settings.selective !== false;
+  const verdict = problems.length
+    ? `<div class="verdict" style="color:var(--red)"><span style="color:var(--text)">${problems.length === 1 && !on ? 'Le bot ne tourne pas.' : 'Il y a quelque chose qui l’empêche d’acheter :'}</span></div><ul class="whylist">${problems.map(p => `<li>⚠️ ${p}</li>`).join('')}</ul>`
+    : `<div class="verdict" style="color:var(--green)"><span style="color:var(--text)">Pas un bug : tout fonctionne. <b>Rien ne passe tes filtres pour l’instant</b>${sel ? ' (mode très sélectif)' : ''}. Le bot attend une vraie occasion plutôt que d’acheter n’importe quoi.</span></div>`;
+  box.html = `<h3>Pourquoi il n’achète pas ?</h3>${S.positions.length && !problems.length ? '' : verdict}
+    <div class="facts">
+      <div><small>Memecoins analysés</small><b>${analysed.toLocaleString('fr-FR')}</b></div>
+      <div><small>Passent les 1ers filtres</small><b>${passed.toLocaleString('fr-FR')}</b> <small>${analysed ? `${fmt(passed / analysed * 100, 1)} %` : ''}</small></div>
+      <div><small>Achetés</small><b>${(F.bought || 0).toLocaleString('fr-FR')}</b></div>
+      <div><small>En attente / bloqués</small><b>${(stages['vérif en attente'] || 0) + (stages['confirmation'] || 0) + (stages['attend un repli'] || 0)}</b></div>
+    </div>
+    ${S.usdScale?.f && Math.abs(S.usdScale.f - 1) > 0.05 ? `<p class="muted" style="font-size:12px;margin:8px 0 0">SOL à ${fmt(S.usdScale.sol, 0)} $ : seuils en dollars ajustés ×${fmt(S.usdScale.f, 2)}.</p>` : ''}
+    ${top.length ? `<p style="font-size:13px;margin:10px 0 4px"><b>Ce qui écarte les memecoins en ce moment :</b></p><ul class="whylist">${top.map(([f, n]) => `<li>${esc(f)} <small class="muted">${Math.round(n / total * 100)} %</small></li>`).join('')}</ul>` : ''}
+    ${near.length ? `<p style="font-size:13px;margin:10px 0 4px"><b>Presque achetés :</b></p><ul class="whylist">${near.map(r => `<li><b>${esc(r.sym)}</b> (note ${r.score}) — il manque : ${esc([...new Set(r.fails.map(whyOf))].join(', '))}</li>`).join('')}</ul>` : ''}
+    ${sel && !problems.length ? `<button class="btn" data-selective="0" style="width:100%;margin-top:10px">Assouplir : désactiver le mode très sélectif</button><p class="muted" style="font-size:12px;margin:6px 0 0">Plus d’achats, mais des achats moins sûrs. Teste d’abord en simulation.</p>` : ''}`;
+}
+
 function renderPerf(m) {
   const box = $('#perf');
   box.style.display = isCrypto(m) && S.perf ? '' : 'none';

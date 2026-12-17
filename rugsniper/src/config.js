@@ -54,6 +54,7 @@ export const DEFAULTS = {
   // --- Filtres d'entrée (marché) ---
   ageMinMin: 0,               // sniper : on accepte les tokens dès leur apparition
   ageMaxMin: 30,              // au-delà, ce n'est plus un lancement
+  scaleUsdBySol: true,        // seuils en $ (market cap, liquidité, volume) indexés sur le prix du SOL (référence 150 $)
   mcapMin: 8_000,
   mcapMax: 250_000,
   liqMin: 6_000,              // ignoré pour les courbes pump.fun (pas de LP retirable)
@@ -260,6 +261,7 @@ export const FIELDS = [
   ['Entrée : marché (DexScreener)', [
     ['ageMinMin', 'Âge pair min (min)', 'num'],
     ['ageMaxMin', 'Âge pair max (min)', 'num'],
+    ['scaleUsdBySol', 'Seuils en $ ajustés au prix du SOL (réf. 150 $)', 'bool'],
     ['mcapMin', 'Market cap min ($)', 'num'],
     ['mcapMax', 'Market cap max ($)', 'num'],
     ['liqMin', 'Liquidité min ($)', 'num'],

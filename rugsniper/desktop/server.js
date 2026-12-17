@@ -218,6 +218,7 @@ function snapshot() {
     tracker: tracker(),
     wallet: { exists: !!w, pubkey: w?.pubkey || null, unlocked: !!keypair, remembered: existsSync(KEEP) },
     market: { id: settings.market, on: marketOn() },
+    usdScale: engine.usdScale || null,
     perf: perfStats(engine.state.trades.filter(t => t.mode === settings.mode), settings),
     settings,
     fields: [...DESKTOP_FIELDS, ...FIELDS],

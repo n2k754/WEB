@@ -136,3 +136,7 @@ main { max-width: 1500px; margin: 0 auto; padding: 18px 22px 40px; display: grid
   .side { gap: 10px; }
   .card { padding: 12px 14px; border-radius: 14px; }
 }
+
+/* « Pourquoi il n'achète pas ? » */
+.whylist { margin: 4px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.45; }
+.whylist li { margin: 2px 0; }

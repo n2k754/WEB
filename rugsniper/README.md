@@ -123,6 +123,10 @@ http://localhost:7777 ouvre une vue simple, pensée pour être comprise d’un c
 - **Clic sur un neurone** : explication en français simple (pourquoi il est retenu ou écarté, liquidité, volume, note), lien vers le graphique et bouton « Vendre maintenant » pour une position.
 - **Journal en clair** : « Achat de GOAT pour 0,05 SOL », « Vente de PNUT : +0,031 SOL ».
 
+- **« Pourquoi il n’achète pas ? »** : diagnostic en clair. Il signale d’abord ce qui peut bloquer le bot : bot arrêté, wallet verrouillé, solde trop faible, toutes les places prises, flux pump.fun coupé ou vérification anti-rug impossible. Sinon, il donne les raisons qui écartent les memecoins en ce moment et les tokens « presque achetés ».
+
+**Seuils indexés sur le prix du SOL.** Les seuils en dollars (market cap, liquidité, volume) ont été calibrés pour un SOL à 150 $. Le bot les ajuste au prix du moment : avec un SOL à 58 $, ils sont multipliés par 0,39. Sans cet ajustement, un même lancement pump.fun « vaut » 2,6 fois moins de dollars, et presque rien ne passait. Réglage : `scaleUsdBySol`.
+
 Le tableau de bord complet (tous les panneaux et tous les réglages) reste disponible via **Vue experte →**, à l’adresse http://localhost:7777/expert.
 
 **Ce que la version PC ajoute**

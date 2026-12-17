@@ -3,6 +3,7 @@ import { discoverTokens, discoverTrends, fetchPairs, fetchCandles, priceInSol, s
 import { brainContext, decide, featOf } from './brain.js';
 import { riskGate } from './riskgate.js';
 import { selectiveView, isSelective, SELECTIVE_DEV_SELL_PCT } from './selective.js';
+import { usdFactor, scaledView } from './usdscale.js';
 import { qualityCheck } from './quality.js';
 import { recordSample, timingDecision } from './timing.js';
 import { evmSafetyCheck } from './evm.js';
@@ -409,6 +410,8 @@ export class Engine {
     this.lastScan.ms = Date.now() - t0; // découverte + prix : durée totale d'un cycle d'analyse
     this.stats.scanMs = this.lastScan.ms;
     const candidates = [];
+    const sx = scaledView(s, usdFactor(s, sol)); // seuils en $ indexés sur le prix du SOL
+    this.usdScale = { sol, f: usdFactor(s, sol) };
     const brain = s.brainOn !== false ? this.brainCtx() : null;
     let passed = 0;
     for (const mint of due) {
@@ -423,7 +426,7 @@ export class Engine {
       const ageNow = pair.pairCreatedAt ? (now - pair.pairCreatedAt) / 60000 : 0;
       const trendMode = ageNow > s.ageMaxMin && s.huntTrend !== false;
       if (!trendMode && s.huntNew === false && ageNow <= s.ageMaxMin) { w.nextCheck = now + 60_000; continue; }
-      const m0 = trendMode ? trendCheck(pair, s, now) : { ...marketCheck(pair, s, now), kind: 'new' };
+      const m0 = trendMode ? trendCheck(pair, sx, now) : { ...marketCheck(pair, sx, now), kind: 'new' };
       if (s.pumpOnly !== false && (pair.chainId || 'solana') === 'solana' && !isPumpToken(mint, pair.dexId)) { m0.pass = false; m0.fails.push('pas un memecoin pump.fun'); }
       else if ((pair.live?.devSoldPct ?? 0) >= this.devBlockPct()) { m0.pass = false; m0.fails.push(`le créateur a vendu ${pair.live.devSoldPct}% de ses tokens`); }
       else if (s.rugEarlyExit !== false && ((pair.live?.bigSell30 ?? 0) >= (Number(s.rugWhaleSellPct) || 12) || (pair.live?.netOut30 ?? 0) >= (Number(s.rugNetOutPct) || 20))) { m0.pass = false; m0.fails.push(`on vide la réserve (gros vendeur ${pair.live.bigSell30}%, sortie nette ${pair.live.netOut30}% en 30 s)`); }
@@ -440,7 +443,7 @@ export class Engine {
       const retryIn = pair.live ? 1_500 : trendMode ? 5_000 : m0.ageMin <= 10 ? 8_000 : 20_000; // flux en direct : revu souvent, sans coût réseau // sniper : les tokens très jeunes sont revus plus souvent
       if (!m0.pass) { this.funnel.filtered++; w.nextCheck = now + retryIn; continue; }
       // 1) qualité : volume truqué, liquidité ridicule, pump déjà fait, vendeurs dominants
-      const q = qualityCheck(pair, m0, s);
+      const q = qualityCheck(pair, m0, sx);
       if (q.fails.length) {
         this.funnel.quality++;
         this.pushRadar({ mint, pair, src: w.src, ...m0, fails: [...m0.fails, ...q.fails], stage: 'qualité ✗' });
