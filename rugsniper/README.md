@@ -166,7 +166,7 @@ Sur chaque token pump.fun en position, le bot regarde chaque trade et vend **imm
 
 Les mêmes signaux empêchent d'acheter un token qu'on est en train de vider. S'y ajoutent les sorties d'urgence classiques : liquidité retirée, chute brutale, pression vendeuse. Réglages → « Détection de rug ».
 
-**5 positions simultanées au maximum** (`maxPositions`, 5 par défaut). Ce plafond est toujours respecté, même avec les garde-fous désactivés. Avec un petit capital, le bot en ouvre moins : chaque mise doit rester rentable malgré les frais.
+**Aucune limite de trades par jour** (`maxTradesPerDay` = 0, illimité, même si tu réactives les garde-fous ; idem pour les actions US). **5 positions simultanées au maximum** (`maxPositions`, 5 par défaut). Ce plafond est toujours respecté, même avec les garde-fous désactivés. Avec un petit capital, le bot en ouvre moins : chaque mise doit rester rentable malgré les frais.
 
 ## Mode très sélectif et « Est-ce que ça marche ? »
 

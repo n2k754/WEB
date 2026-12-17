@@ -455,7 +455,7 @@ function renderStocks() {
     `<span class="${X.live ? 'warn' : ''}">MODE <b>${esc(X.modeLabel)}</b></span>`,
     `<span>NEW YORK <b>${esc(st.time)}</b> · ${esc(st.reason)}${st.open ? ` · tout clôturé à ${esc(st.flatBy)}` : ` · ouverture ${esc(next)} (heure de ton PC)`}</span>`,
     cap ? `<span>CAPITAL <b>${usdS(cap.equity)}</b>${cap.cash != null ? ` · liquidités ${usdS(cap.cash)}` : ''}${cap.daytrades != null ? ` · day trades 5 j : ${cap.daytrades}` : ''}</span>` : '',
-    `<span>AUJOURD’HUI <b class="${(d.pnl || 0) >= 0 ? 'pos' : 'neg'}">${usdS(d.pnl || 0)}</b> · risque ${usdS(d.riskUsed || 0)} / ${usdS(d.limit)} · trades ${d.entries || 0}/${d.maxTrades}</span>`,
+    `<span>AUJOURD’HUI <b class="${(d.pnl || 0) >= 0 ? 'pos' : 'neg'}">${usdS(d.pnl || 0)}</b> · risque ${usdS(d.riskUsed || 0)} / ${usdS(d.limit)} · trades ${d.entries || 0}/${Number(d.maxTrades) > 0 ? d.maxTrades : '∞'}</span>`,
     `<span>TOTAL <b class="${X.pnlTotal >= 0 ? 'pos' : 'neg'}">${usdS(X.pnlTotal)}</b> · ${X.wins}/${X.n} gagnants</span>`,
     X.err ? `<span class="warn">⚠ ${esc(X.err)}</span>` : '',
     st.calendarKnown ? '' : '<span class="warn">calendrier NYSE inconnu pour cette année</span>',

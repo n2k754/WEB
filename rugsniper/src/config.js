@@ -18,7 +18,7 @@ export const chainLabel = id => CHAINS.find(c => c.id === id)?.label || id;
 
 export const DEFAULTS = {
   // --- Mode ---
-  settingsVersion: 10,
+  settingsVersion: 11,
   autoStart: true,            // le bot démarre tout seul à l'ouverture de l'app
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
   signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
@@ -68,7 +68,7 @@ export const DEFAULTS = {
   maxH1Pct: 400,              // refuse un token déjà monté de plus de X % sur 1 h
   selective: true,            // mode très sélectif : seulement les meilleurs memecoins (voir src/selective.js)
   riskLimits: false,          // garde-fous (perte max/jour, trades/jour, pause après pertes, plafonds de positions et d'exposition). false = aucune limite
-  maxTradesPerDay: 40,        // garde-fou : nombre max de trades par jour
+  maxTradesPerDay: 0,         // nombre max de trades par jour : 0 = illimité (aucune limite, même avec les garde-fous)
   maxLossStreak: 5,           // garde-fou : pause après N pertes d'affilée
   lossPauseMin: 20,           // durée de cette pause (min)
   maxExposurePct: 70,         // garde-fou : part max du capital engagée en positions
@@ -163,6 +163,7 @@ const MIGRATIONS = {
   // 9 : priorité aux memecoins Solana (les autres chaînes et les actions US sont coupées, réactivables dans Réglages)
   // 10 : bot de sniping, 5 positions simultanées max
   10: { maxPositions: [8, 5] },
+  11: { maxTradesPerDay: [40, 0], stocksMaxTrades: [3, 0] }, // plus de nombre max de trades par jour
   9: { chain_base: [true, false], chain_bsc: [true, false], chain_ethereum: [true, false], chain_arbitrum: [true, false],
     chain_polygon: [true, false], chain_avalanche: [true, false], chain_optimism: [true, false], stocksOn: [true, false] },
 };
@@ -212,7 +213,7 @@ export const FIELDS = [
     ['maxLossTradePct', 'Perte max par trade (% du capital, si stop)', 'num'],
     ['selective', 'Mode très sélectif (moins de trades, meilleure qualité)', 'bool'],
     ['riskLimits', 'Garde-fous activés (décoché = trades illimités, aucune limite de pertes)', 'bool'],
-    ['maxTradesPerDay', 'Garde-fou : trades max par jour', 'num'],
+    ['maxTradesPerDay', 'Trades max par jour (0 = illimité)', 'num'],
     ['maxLossStreak', 'Garde-fou : pause après N pertes d’affilée', 'num'],
     ['lossPauseMin', 'Durée de cette pause (min)', 'num'],
     ['maxExposurePct', 'Garde-fou : capital max engagé (%)', 'num'],

@@ -15,7 +15,7 @@ export const STOCK_DEFAULTS = {
   stocksBudgetUsd: 25,
   stocksMaxLossUsd: 1,
   stocksDailyLossUsd: 2,
-  stocksMaxTrades: 3,
+  stocksMaxTrades: 0,         // 0 = illimité
   stocksMinRR: 1,
   stocksTargetR: 2,
   stocksCashBufferPct: 10,
@@ -37,7 +37,7 @@ export const STOCK_FIELDS = ['Actions US · day trader automatique (PC)', [
   ['stocksBudgetUsd', 'Capital pour les actions ($)', 'num'],
   ['stocksMaxLossUsd', 'Perte max par trade ($)', 'num'],
   ['stocksDailyLossUsd', 'Risque max par jour ($)', 'num'],
-  ['stocksMaxTrades', 'Trades max par jour', 'num'],
+  ['stocksMaxTrades', 'Trades max par jour (0 = illimité)', 'num'],
   ['stocksTargetR', 'Objectif (× le risque)', 'num'],
   ['stocksMinRR', 'Gain/risque minimum', 'num'],
   ['stocksMinLean', 'Time Machine : avance minimale vers l’objectif (0,05 = 5 points)', 'num'],
@@ -94,7 +94,7 @@ export class StockEngine {
   get cfg() {
     const s = this.s, n = (k, d) => (Number.isFinite(Number(s[k])) ? Number(s[k]) : d);
     return {
-      budgetUsd: n('stocksBudgetUsd', 25), maxLossUsd: n('stocksMaxLossUsd', 1), dailyLossUsd: n('stocksDailyLossUsd', 2), maxTrades: n('stocksMaxTrades', 3),
+      budgetUsd: n('stocksBudgetUsd', 25), maxLossUsd: n('stocksMaxLossUsd', 1), dailyLossUsd: n('stocksDailyLossUsd', 2), maxTrades: n('stocksMaxTrades', 0),
       minRR: n('stocksMinRR', 1), targetR: n('stocksTargetR', 2), cashBufferPct: n('stocksCashBufferPct', 10), maxPositionPct: n('stocksMaxPositionPct', 75),
       minLean: n('stocksMinLean', 0.05), minAvgR: n('stocksMinAvgR', 0.05), replays: Math.max(1000, Math.min(50000, n('stocksReplays', 10000))),
       noBefore: s.stocksNoBefore, noAfter: s.stocksNoAfter, flatBy: s.stocksFlatBy, pdtGuard: !!s.stocksPdtGuard, blocked: [], limits: s.riskLimits !== false,

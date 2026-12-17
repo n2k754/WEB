@@ -12,9 +12,12 @@ const tr = (pnl, minAgo) => ({ pnlSol: pnl, solIn: 0.03, closedAt: now - minAgo 
 const gate = (o) => riskGate({ trades: [], investedSol: 0, equity: 1, dayPnl: 0, s: DEFAULTS, now, ...o });
 
 test('garde-fou : tout va bien → PASS', () => assert.equal(gate({}).pass, true));
-test('garde-fou : perte du jour, trades/jour, exposition → BLOCK', () => {
+test('garde-fou : perte du jour, exposition → BLOCK ; trades/jour illimités par défaut', () => {
   assert.match(gate({ dayPnl: -0.2, s: { ...DEFAULTS, dailyLossLimitSol: 0.1 } }).blocks.join(), /perte max/);
-  assert.match(gate({ trades: Array.from({ length: 40 }, () => tr(0.01, 5)) }).blocks.join(), /trades aujourd/);
+  const many = Array.from({ length: 40 }, () => tr(0.01, 5));
+  assert.equal(DEFAULTS.maxTradesPerDay, 0, 'aucune limite de trades par jour par défaut');
+  assert.doesNotMatch(gate({ trades: many }).blocks.join(), /trades aujourd/, '40 trades : toujours autorisé');
+  assert.match(gate({ trades: many, s: { ...DEFAULTS, maxTradesPerDay: 40 } }).blocks.join(), /trades aujourd/, 'limite possible si tu la remets');
   assert.match(gate({ investedSol: 0.8, equity: 1 }).blocks.join(), /exposition/);
 });
 test('garde-fou : série de pertes → pause, puis reprise automatique', () => {
