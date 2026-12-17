@@ -3,12 +3,14 @@
 //  - revue des risques avant mise en service : plafond de dépense, coupe-circuit, critère de réussite et règle d'arrêt écrits ;
 //  - tests d'un agent : on juge le RÉSULTAT (le solde), et on exige que ça marche à chaque série (pass^k), pas une seule fois.
 // Pur et testable.
-import { txFeeSol, ACCOUNT_RENT_SOL, capitalSlots, minStakeSol } from './costs.js';
+import { txFeeSol, ACCOUNT_RENT_SOL, CLOSE_TX_SOL, capitalSlots, minStakeSol } from './costs.js';
 
 export const GOLIVE_MIN_TRADES = 20;
 
 /** Gain net d'un trade simulé : la vente inclut déjà ses frais ; on retire ceux de l'achat et le dépôt du compte de token. */
-export const netPnl = (t, s) => (t.pnlSol ?? 0) - txFeeSol(s) - ((t.chain || 'solana') === 'solana' ? ACCOUNT_RENT_SOL : 0);
+// Résultat net d'un trade : frais d'achat (le SOL reçu à la vente est déjà net de ses frais) et compte du token :
+// dépôt perdu, sauf s'il a été récupéré en fermant le compte (il ne reste alors que la transaction de fermeture).
+export const netPnl = (t, s) => (t.pnlSol ?? 0) - txFeeSol(s, t.solIn) - ((t.chain || 'solana') === 'solana' ? (t.rentBack > 0 ? CLOSE_TX_SOL : ACCOUNT_RENT_SOL) : 0);
 
 /**
  * @param trades  trades simulés clos (les plus récents d'abord, comme engine.state.trades)

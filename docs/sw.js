@@ -1,6 +1,6 @@
 // Service worker : met l'interface en cache (installation + démarrage hors-ligne).
 // Les données marché et les transactions passent toujours par le réseau.
-const CACHE = 'rugsniper-202612171917';
+const CACHE = 'rugsniper-202612172055';
 const SHELL = ['index.html', 'app.js', 'styles.css', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

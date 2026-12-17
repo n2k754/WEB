@@ -1,10 +1,10 @@
 // Exécution des ordres : tokens pump.fun via PumpPortal (transaction construite par PumpPortal, signée ici),
 // les autres via Jupiter (agrégateur, route aussi PumpSwap / Raydium / Meteora), Jupiter servant aussi de secours.
 // Signé localement avec la clé du bot puis envoyé au RPC Solana. Mode « paper » = simulation.
-import { VersionedTransaction, SystemProgram, Transaction, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import { VersionedTransaction, TransactionMessage, TransactionInstruction, SystemProgram, Transaction, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
 import { SOL_MINT } from './config.js';
 import * as J from './jupiter.js';
-import { txFeeSol, ACCOUNT_RENT_SOL } from './costs.js';
+import { txFeeSol, priorityLamports, ACCOUNT_RENT_SOL, CLOSE_TX_SOL } from './costs.js';
 
 // RPC publics essayés après celui des réglages (le RPC officiel refuse souvent les navigateurs mobiles).
 export const FALLBACK_RPCS = ['https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com'];
@@ -149,12 +149,12 @@ export class LiveTrader {
   usePump(mint, dex) { return (this.s.pumpTrade !== false || this.s.pumpOnly !== false) && isPumpToken(mint, dex); }
 
   /** Transaction PumpPortal prête à signer (+ hauteur de bloc limite pour la confirmation). */
-  async pumpTx(action, mint, amount, denominatedInSol) {
+  async pumpTx(action, mint, amount, denominatedInSol, prioLamports = Number(this.s.priorityMaxLamports) || 0) {
     const heightP = this.rpc.call('getBlockHeight', [{ commitment: 'confirmed' }]).catch(() => null);
     const body = {
       publicKey: this.owner, action, mint, amount, denominatedInSol: denominatedInSol ? 'true' : 'false',
       slippage: Math.max(1, Math.round((Number(this.s.slippageBps) || 1500) / 100)),
-      priorityFee: Math.max(0, Number(this.s.priorityMaxLamports) || 0) / LAMPORTS_PER_SOL,
+      priorityFee: Math.max(0, prioLamports) / LAMPORTS_PER_SOL,
       pool: 'auto',
     };
     const ctrl = new AbortController();
@@ -189,7 +189,7 @@ export class LiveTrader {
    * Swap : 1) Jupiter order → signature locale → Jupiter execute (Jupiter diffuse et confirme, pas de RPC) ;
    * 2) en secours : ancienne API quote/swap + envoi par RPC.
    */
-  async swap(inputMint, outputMint, amountRaw) {
+  async swap(inputMint, outputMint, amountRaw, prioLamports = this.s.priorityMaxLamports) {
     let firstErr;
     let submitted = false;
     try {
@@ -205,7 +205,7 @@ export class LiveTrader {
     }
     try {
       const q = await this.jup.quote(inputMint, outputMint, amountRaw, this.s.slippageBps);
-      const { swapTransaction, lastValidBlockHeight } = await this.jup.swapTx(q, this.owner, this.s.priorityMaxLamports);
+      const { swapTransaction, lastValidBlockHeight } = await this.jup.swapTx(q, this.owner, prioLamports);
       const tx = VersionedTransaction.deserialize(J.b64ToBytes(swapTransaction));
       const sig = await this.signer.send(tx, this.rpc, lastValidBlockHeight);
       return { sig, outRaw: q.outAmount, via: 'Jupiter v1 + RPC' };
@@ -214,11 +214,12 @@ export class LiveTrader {
     }
   }
 
-  async buy(mint, sol, price, { dex } = {}) {
+  async buy(mint, sol, price, { dex, urgent = false } = {}) {
+    const prio = priorityLamports(this.s, sol, urgent);
     if (this.usePump(mint, dex)) {
       let submitted = false;
       try {
-        const { tx, lastValid } = await this.pumpTx('buy', mint, sol, true);
+        const { tx, lastValid } = await this.pumpTx('buy', mint, sol, true, prio);
         submitted = true; // à partir d'ici l'ordre a pu partir : jamais de second achat en secours
         const sig = await this.signer.send(tx, this.rpc, lastValid);
         let raw = 0n;
@@ -231,17 +232,17 @@ export class LiveTrader {
         // « pump.fun seulement » : on achète sur pump.fun ou pas du tout (les ventes gardent Jupiter en secours pour toujours pouvoir sortir)
         if (this.s.pumpOnly !== false) throw new Error(`achat pump.fun impossible : ${e.message}`);
         // PumpPortal indisponible : Jupiter prend le relais
-        const r = await this.jupBuy(mint, sol).catch(e2 => { throw new Error(`${e.message} | Jupiter : ${e2.message}`); });
+        const r = await this.jupBuy(mint, sol, prio).catch(e2 => { throw new Error(`${e.message} | Jupiter : ${e2.message}`); });
         return { ...r, via: `${r.via} (PumpPortal : ${e.message})` };
       }
     }
     if (this.s.pumpOnly !== false && chainOfMint(mint) === 'solana') throw new Error('pas un memecoin pump.fun : achat refusé (réglage « pump.fun seulement »)');
-    return this.jupBuy(mint, sol);
+    return this.jupBuy(mint, sol, prio);
   }
 
-  async jupBuy(mint, sol) {
+  async jupBuy(mint, sol, prio) {
     const lamports = Math.floor(sol * LAMPORTS_PER_SOL);
-    const { sig, outRaw, via } = await this.swap(SOL_MINT, mint, lamports);
+    const { sig, outRaw, via } = await this.swap(SOL_MINT, mint, lamports, prio);
     let raw = outRaw != null ? BigInt(outRaw) : 0n;
     if (raw === 0n) {
       for (let i = 0; i < 5 && raw === 0n; i++) {
@@ -252,10 +253,11 @@ export class LiveTrader {
     return { sig, tokenRaw: raw, via };
   }
 
-  async sell(mint, pct, price, { dex } = {}) {
+  async sell(mint, pct, price, { dex, stake, urgent = false } = {}) {
+    const prio = priorityLamports(this.s, stake, urgent);
     if (this.usePump(mint, dex)) {
       // Solde du token, solde SOL et transaction demandés en même temps : la vente part au plus vite.
-      const builtP = this.pumpTx('sell', mint, `${Math.min(100, Math.max(1, Math.round(pct)))}%`, false);
+      const builtP = this.pumpTx('sell', mint, `${Math.min(100, Math.max(1, Math.round(pct)))}%`, false, prio);
       builtP.catch(() => {});
       const [held, before] = await Promise.all([this.freshTokenRaw(mint), this.rpc.solBalance(this.owner).catch(() => null)]);
       if (held === 0n) return { sig: null, solOut: 0, soldRaw: 0n };
@@ -271,19 +273,50 @@ export class LiveTrader {
         return { sig, solOut, soldRaw: amount, via: 'pump.fun (PumpPortal)' };
       } catch (e) {
         if (submitted) throw e;
-        const r = await this.jupSell(mint, held, amount).catch(e2 => { throw new Error(`${e.message} | Jupiter : ${e2.message}`); });
+        const r = await this.jupSell(mint, held, amount, prio).catch(e2 => { throw new Error(`${e.message} | Jupiter : ${e2.message}`); });
         return { ...r, via: `${r.via} (PumpPortal : ${e.message})` };
       }
     }
     const held = await this.tokenRaw(mint);
     if (held === 0n) return { sig: null, solOut: 0, soldRaw: 0n };
     const amount = pct >= 100 ? held : (held * BigInt(Math.round(pct * 100))) / 10000n;
-    return this.jupSell(mint, held, amount);
+    return this.jupSell(mint, held, amount, prio);
   }
 
-  async jupSell(mint, held, amount) {
-    const { sig, outRaw, via } = await this.swap(mint, SOL_MINT, amount);
+  async jupSell(mint, held, amount, prio) {
+    const { sig, outRaw, via } = await this.swap(mint, SOL_MINT, amount, prio);
     return { sig, solOut: Number(outRaw || 0) / LAMPORTS_PER_SOL, soldRaw: amount, via };
+  }
+
+  /**
+   * Ferme les comptes VIDES de ce token (Token ou Token-2022) : le dépôt (~0,002 SOL) revient au wallet du bot.
+   * Rien n'est fermé s'il reste ne serait-ce qu'une fraction de token. Wallet du bot seulement (Phantom demanderait une validation).
+   */
+  async closeEmpty(mint) {
+    if (this.s.closeAccounts === false || this.signer.kind !== 'bot') return { closed: 0, sol: 0 };
+    let accs = [];
+    for (let i = 0; i < 4; i++) {          // juste après la vente, le RPC peut encore montrer l'ancien solde
+      const r = await this.rpc.call('getTokenAccountsByOwner', [this.owner, { mint }, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
+      accs = r.value || [];
+      if (accs.length && accs.every(a => a.account.data.parsed.info.tokenAmount.amount === '0')) break;
+      await sleep(900);
+    }
+    const empty = accs.filter(a => a.account.data.parsed.info.tokenAmount.amount === '0');
+    if (!empty.length) return { closed: 0, sol: 0 };
+    const owner = new PublicKey(this.owner);
+    const instructions = empty.map(a => new TransactionInstruction({
+      programId: new PublicKey(a.account.owner),             // programme Token ou Token-2022
+      keys: [
+        { pubkey: new PublicKey(a.pubkey), isSigner: false, isWritable: true },   // compte à fermer
+        { pubkey: owner, isSigner: false, isWritable: true },                     // le dépôt revient ici
+        { pubkey: owner, isSigner: true, isWritable: false },                     // propriétaire
+      ],
+      data: Uint8Array.of(9),                                  // instruction CloseAccount
+    }));
+    const { blockhash, lastValidBlockHeight } = await this.rpc.latestBlockhash();
+    const tx = new VersionedTransaction(new TransactionMessage({ payerKey: owner, recentBlockhash: blockhash, instructions }).compileToV0Message());
+    const sig = await this.signer.send(tx, this.rpc, lastValidBlockHeight);
+    return { closed: empty.length, sol: empty.reduce((a, x) => a + (Number(x.account.lamports) || 0), 0) / LAMPORTS_PER_SOL, sig };
   }
 
   async withdraw(to, sol) {
@@ -307,24 +340,34 @@ export class PaperTrader {
     this.state = state; // { sol, holdings: {mint: units} }
   }
   async balance() { return this.state.sol; }
-  fee() { return txFeeSol(this.s); }
-  async buy(mint, sol, price, { chain = 'solana' } = {}) {
+  fee(stake, urgent = false) { return 0.000005 + priorityLamports(this.s, stake, urgent) / 1e9; }
+  async buy(mint, sol, price, { chain = 'solana', urgent = false } = {}) {
     // Comme en réel : frais de transaction + dépôt du compte du token (Solana) à la première prise de position.
     const rent = chain === 'solana' && !this.state.holdings[mint] ? ACCOUNT_RENT_SOL : 0;
-    if (this.state.sol < sol + this.fee() + rent) throw new Error('Solde simulé insuffisant');
-    this.state.sol -= sol + this.fee() + rent;
+    const fee = this.fee(sol, urgent);
+    if (this.state.sol < sol + fee + rent) throw new Error('Solde simulé insuffisant');
+    this.state.sol -= sol + fee + rent;
+    if (rent) (this.state.rent ||= {})[mint] = rent;
     const units = (sol / price) * 0.97; // ~3 % de slippage + frais de pool
     this.state.holdings[mint] = (this.state.holdings[mint] || 0) + units;
     return { sig: 'paper-' + Date.now().toString(36), tokenRaw: units };
   }
-  async sell(mint, pct, price) {
+  async sell(mint, pct, price, { stake, urgent = false } = {}) {
     const held = this.state.holdings[mint] || 0;
     const units = pct >= 100 ? held : held * pct / 100;
-    const solOut = units * price * 0.97 - this.fee();
+    const solOut = units * price * 0.97 - this.fee(stake, urgent);
     this.state.holdings[mint] = held - units;
     if (this.state.holdings[mint] <= 1e-12) delete this.state.holdings[mint];
     this.state.sol += Math.max(0, solOut);
     return { sig: 'paper-' + Date.now().toString(36), solOut: Math.max(0, solOut), soldRaw: units };
+  }
+  /** Comme en réel : compte vide fermé → dépôt rendu, moins une transaction. */
+  async closeEmpty(mint) {
+    const rent = this.state.rent?.[mint];
+    if (this.s.closeAccounts === false || !rent || this.state.holdings[mint]) return { closed: 0, sol: 0 };
+    delete this.state.rent[mint];
+    this.state.sol += rent - CLOSE_TX_SOL;
+    return { closed: 1, sol: rent, sig: 'paper-close-' + Date.now().toString(36) };
   }
 }
 

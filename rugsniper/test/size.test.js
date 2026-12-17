@@ -23,14 +23,15 @@ test('mise plafonnée par la liquidité, le capital et le solde disponible', () 
   assert.ok(thin.sol <= 0.05 && thin.why.includes('plafonné par la liquidité'), JSON.stringify(thin));
   const small = sizeTrade({ ...base, m, plan, equity: 0.2 }); // 25 % de 0,2 = 0,05
   assert.ok(small.sol <= 0.05 && small.why.some(w => /capital/.test(w)));
-  // 0,03 SOL dispo : avec les frais par défaut (~0,004 SOL l'aller-retour), la mise ne serait pas rentable (> 8 %).
-  const poor = sizeTrade({ ...base, m, plan, avail: 0.03 });
+  // 0,03 SOL dispo : avec l'ancien modèle (priority pleine + dépôt perdu, ~0,006 SOL l'aller-retour), pas rentable (> 8 %).
+  const oldS = { ...DEFAULTS, closeAccounts: false, priorityPctOfStake: 0 };
+  const poor = sizeTrade({ ...base, m, plan, avail: 0.03, s: oldS });
   assert.equal(poor.sol, 0);
   assert.match(poor.reason, /fonds insuffisants pour une mise rentable/);
-  // Frais de priorité réduits : 0,03 SOL redevient une mise rentable.
-  const cheap = sizeTrade({ ...base, m, plan, avail: 0.03, s: { ...DEFAULTS, priorityMaxLamports: 200_000 } });
+  // Réglages par défaut (priority proportionnée, dépôt récupéré) : 0,03 SOL est une mise rentable.
+  const cheap = sizeTrade({ ...base, m, plan, avail: 0.03 });
   assert.equal(cheap.sol, 0.03);
-  assert.ok(cheap.feePct <= 8, `frais ${cheap.feePct}%`);
+  assert.ok(cheap.feePct <= 3.5, `frais ${cheap.feePct}%`);
   assert.equal(sizeTrade({ ...base, m, plan, avail: 0.004 }).sol, 0, 'sous le minimum : pas d’achat');
   assert.ok(MIN_TRADE_SOL > 0);
 });
@@ -57,13 +58,13 @@ test('PnL du jour en temps réel = réalisé + latent des positions ouvertes', (
 
 test('rentabilité : une petite mise est relevée au minimum rentable, jamais au-delà des plafonds de prudence', () => {
   const m = { score: 56, mcap: 30_000 }, plan = { rr: 2.1, stopPct: 30 };
-  const s = { ...DEFAULTS, tradeSol: 0.01 };
-  const r = sizeTrade({ ...base, s, m, plan, equity: 0.43, avail: 0.4 });
-  assert.ok(r.sol >= 0.05 && r.sol <= 0.06, JSON.stringify(r));
+  const s = { ...DEFAULTS, tradeSol: 0.005 };
+  const r = sizeTrade({ ...base, s, m, plan, equity: 0.2, avail: 0.18 });
+  assert.equal(r.sol, 0.01, JSON.stringify(r));
   assert.ok(r.why.some(w => /minimum rentable/.test(w)));
   assert.ok(r.feePct <= 8);
   // liquidité trop faible pour une mise rentable : pas d'achat plutôt qu'une mise qui ferait bouger le prix
-  const thin = sizeTrade({ ...base, s, m, plan, equity: 0.43, avail: 0.4, pair: { liquidity: { usd: 300 } } });
+  const thin = sizeTrade({ ...base, s, m, plan, equity: 0.2, avail: 0.18, pair: { liquidity: { usd: 50 } } });
   assert.equal(thin.sol, 0);
   assert.match(thin.reason, /trop petite/);
 });

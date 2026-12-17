@@ -9,7 +9,7 @@ const { parseCexTickers, parseDexPairs, compareMarkets } = await import('../src/
 const { computeMission } = await import('../src/mission.js');
 const { Engine } = await import('../src/engine.js');
 const { DEFAULTS } = await import('../src/config.js');
-const { txFeeSol, ACCOUNT_RENT_SOL } = await import('../src/costs.js');
+const { txFeeSol, ACCOUNT_RENT_SOL, CLOSE_TX_SOL } = await import('../src/costs.js');
 
 const NOW = Date.parse('2026-12-13T12:00:00Z');
 const tk = (id, price, extra = {}) => ({
@@ -81,11 +81,15 @@ test('moteur : chaque achat/vente compte ses frais, point de départ fixé une f
 
   const pair = { chainId: 'solana', dexId: 'pumpswap', pairAddress: 'POOLM', url: 'https://dexscreener.com/solana/poolm', baseToken: { address: 'MINTM', symbol: 'M', name: 'M' }, quoteToken: { symbol: 'SOL' }, liquidity: { usd: 20_000 } };
   assert.ok(await e.openPosition(pair, 0.000001, 6, 0.05));
-  const buyFee = txFeeSol(s) + ACCOUNT_RENT_SOL;
+  const buyFee = txFeeSol(s, 0.05) + ACCOUNT_RENT_SOL;
   assert.ok(Math.abs(e.state.fees.paper - buyFee) < 1e-12);
   const pos = e.positions[0];
+  const before = e.state.paper.sol;
   await e.exit(pos, { pct: 100, reason: 'test' }, 0.000001);
-  assert.ok(Math.abs(e.state.fees.paper - (buyFee + txFeeSol(s))) < 1e-12);
+  await new Promise(r => setTimeout(r, 20));          // fermeture du compte en tâche de fond : le dépôt revient
+  assert.ok(Math.abs(e.state.fees.paper - (buyFee + txFeeSol(s, 0.05) + CLOSE_TX_SOL - ACCOUNT_RENT_SOL)) < 1e-12);
+  assert.ok(e.state.paper.sol > before + ACCOUNT_RENT_SOL - 1e-5, 'dépôt rendu au solde simulé');
+  assert.equal(e.state.trades[0].rentBack, ACCOUNT_RENT_SOL);
 
   e.missionReset();
   assert.equal(e.state.fees.paper, 0);

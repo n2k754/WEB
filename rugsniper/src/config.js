@@ -18,7 +18,7 @@ export const chainLabel = id => CHAINS.find(c => c.id === id)?.label || id;
 
 export const DEFAULTS = {
   // --- Mode ---
-  settingsVersion: 11,
+  settingsVersion: 12,
   autoStart: true,            // le bot démarre tout seul à l'ouverture de l'app
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
   signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
@@ -46,10 +46,13 @@ export const DEFAULTS = {
   sizeAuto: true,             // le bot décide de la mise de chaque trade
   maxTradePct: 25,            // un trade ne dépasse jamais X % du capital
   maxPositions: 5,            // positions ouvertes en même temps (toujours respecté, même garde-fous désactivés)
-  reserveSol: 0.03,           // jamais dépensé (frais réseau)
+  reserveSol: 0.02,           // jamais dépensé (frais réseau, dépôts des comptes de tokens ouverts)
   dailyLossLimitSol: 0.3,     // coupe-circuit : stop si perte du jour >= ce montant
   slippageBps: 1500,          // 15 %
-  priorityMaxLamports: 2_000_000, // 0.002 SOL max de priority fee (Jupiter « veryHigh »)
+  priorityMaxLamports: 2_000_000, // 0.002 SOL max de priority fee (sorties urgentes : rug, créateur qui vend)
+  priorityPctOfStake: 1.5,    // priority fee d'un ordre normal = 1,5 % de la mise (pump.fun la fait payer en entier à chaque ordre)
+  priorityMinLamports: 100_000, // 0.0001 SOL au minimum, pour passer vite quand même
+  closeAccounts: true,        // après une vente totale, ferme le compte du token : ~0,002 SOL de dépôt reviennent au wallet
 
   // --- Filtres d'entrée (marché) ---
   ageMinMin: 0,               // sniper : on accepte les tokens dès leur apparition
@@ -165,6 +168,7 @@ const MIGRATIONS = {
   // 10 : bot de sniping, 5 positions simultanées max
   10: { maxPositions: [8, 5] },
   11: { maxTradesPerDay: [40, 0], stocksMaxTrades: [3, 0] }, // plus de nombre max de trades par jour
+  12: { reserveSol: [0.03, 0.02] }, // petit capital : moins de SOL immobilisé (le dépôt des comptes est récupéré)
   9: { chain_base: [true, false], chain_bsc: [true, false], chain_ethereum: [true, false], chain_arbitrum: [true, false],
     chain_polygon: [true, false], chain_avalanche: [true, false], chain_optimism: [true, false], stocksOn: [true, false] },
 };
@@ -219,7 +223,10 @@ export const FIELDS = [
     ['lossPauseMin', 'Durée de cette pause (min)', 'num'],
     ['maxExposurePct', 'Garde-fou : capital max engagé (%)', 'num'],
     ['slippageBps', 'Slippage (bps, 1500 = 15 %)', 'num'],
-    ['priorityMaxLamports', 'Priority fee max (lamports)', 'num'],
+    ['priorityMaxLamports', 'Priority fee max (lamports), sorties urgentes', 'num'],
+    ['priorityPctOfStake', 'Priority fee normale (% de la mise)', 'num'],
+    ['priorityMinLamports', 'Priority fee min (lamports)', 'num'],
+    ['closeAccounts', 'Récupérer le dépôt (~0,002 SOL) en fermant le compte après la vente', 'bool'],
   ]],
   ['Mission & Bitcoin', [
     ['btcMarkets', 'Veille Bitcoin sur 50+ marchés (écarts de prix)', 'bool'],

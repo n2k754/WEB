@@ -11,7 +11,7 @@ import { marketCheck, trendCheck, safetyCheck, exitDecision } from './risk.js';
 import { planTrade } from './plan.js';
 import { parseOhlcv, technicalRating, taSummary } from './ta.js';
 import { sizeTrade } from './size.js';
-import { capitalSlots, txFeeSol, ACCOUNT_RENT_SOL } from './costs.js';
+import { capitalSlots, txFeeSol, priorityLamports, ACCOUNT_RENT_SOL, CLOSE_TX_SOL } from './costs.js';
 import { rankCandidate, RankBook, pickBar } from './pick.js';
 import { Rpc, LiveTrader, PaperTrader, isPumpToken } from './trader.js';
 import { rugcheckSummary } from './services.js';
@@ -722,7 +722,7 @@ export class Engine {
     if (this.signer?.kind === 'phantom' && s.mode === 'live') this.log(`Valide l’achat de ${sym} dans Phantom…`, 'warn', 'phantom');
     try {
       const r = await this.trader.buy(mint, sol, price, { chain: pair.chainId || 'solana', dex: pair.dexId });
-      this.addFee(txFeeSol(s) + ((pair.chainId || 'solana') === 'solana' ? ACCOUNT_RENT_SOL : 0));
+      this.addFee(txFeeSol(s, sol) + ((pair.chainId || 'solana') === 'solana' ? ACCOUNT_RENT_SOL : 0));
       if (s.mode === 'live' && decimals == null) decimals = await this.decimalsOf(mint);
       const units = s.mode === 'live' ? Number(r.tokenRaw) / 10 ** decimals : r.tokenRaw;
       const entryPrice = sol / units; // inclut slippage et frais réels
@@ -784,13 +784,14 @@ export class Engine {
     this.log(`← Vente ${d.pct}% ${pos.sym} : ${d.reason}`, d.urgent ? 'err' : 'info', d.urgent && /RUG/.test(d.reason) ? 'rug' : 'bot');
     if (this.signer?.kind === 'phantom' && this.s.mode === 'live') this.log(`Valide la vente de ${pos.sym} dans Phantom…`, 'warn', 'phantom');
     try {
-      const r = await this.trader.sell(pos.mint, d.pct, price, { dex: pos.dexId });
-      this.addFee(txFeeSol(this.s));
+      const stake = (pos.solIn || 0) * Math.min(100, d.pct) / 100;   // priority fee proportionnée à ce qui est vendu
+      const r = await this.trader.sell(pos.mint, d.pct, price, { dex: pos.dexId, stake, urgent: !!d.urgent });
+      this.addFee(0.000005 + priorityLamports(this.s, stake, !!d.urgent) / 1e9);
       pos.solOut += r.solOut;
       pos.units = d.pct >= 100 ? 0 : pos.units * (1 - d.pct / 100);
       pos.sells.push({ t: Date.now(), pct: d.pct, reason: d.reason, sol: r.solOut, sig: r.sig });
       if (d.tp1) pos.tp1Done = true;
-      if (d.pct >= 100 || r.soldRaw === 0n) this.close(pos, d.reason);
+      if (d.pct >= 100 || r.soldRaw === 0n) { this.close(pos, d.reason); this.reclaimRent(pos); }
       this.onTrade({ side: 'sell', pos, reason: d.reason });
     } catch (e) {
       this.log(`Vente ${pos.sym} échouée : ${e.message} — nouvel essai au prochain tick`, 'err');
@@ -799,6 +800,21 @@ export class Engine {
       this.save();
       this.refreshBalance();
     }
+  }
+
+  /** Après une vente totale : ferme le compte vide du token, le dépôt (~0,002 SOL) revient au wallet. En tâche de fond. */
+  reclaimRent(pos) {
+    if (this.s.closeAccounts === false || (pos.chain || 'solana') !== 'solana' || !this.trader?.closeEmpty) return;
+    if (this.state.positions.some(p => p.open && p.mint === pos.mint)) return;   // une autre position garde le compte
+    this.trader.closeEmpty(pos.mint).then(c => {
+      if (!c.closed) return;
+      this.addFee(CLOSE_TX_SOL - c.sol);
+      const t = this.state.trades.find(x => x.id === pos.id);
+      if (t) t.rentBack = c.sol;
+      this.log(`↩ Dépôt du compte ${pos.sym} récupéré : +${c.sol.toFixed(5)} SOL`, 'ok');
+      this.save();
+      this.refreshBalance();
+    }).catch(e => this.log(`Compte ${pos.sym} non fermé (dépôt non récupéré) : ${e.message}`, 'warn'));
   }
 
   close(pos, reason) {

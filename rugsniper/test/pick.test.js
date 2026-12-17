@@ -1,14 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rankCandidate, RankBook, pickBar } from '../src/pick.js';
-import { capitalSlots, minStakeSol, roundTripCostSol, ACCOUNT_RENT_SOL } from '../src/costs.js';
+import { capitalSlots, minStakeSol, roundTripCostSol, ACCOUNT_RENT_SOL, CLOSE_TX_SOL } from '../src/costs.js';
 import { DEFAULTS } from '../src/config.js';
 
-test('coûts : aller-retour = 2 transactions + dépôt du compte (Solana seulement)', () => {
-  const s = { priorityMaxLamports: 2_000_000, maxFeePct: 8 };
-  assert.ok(Math.abs(roundTripCostSol(s) - (2 * 0.001005 + ACCOUNT_RENT_SOL)) < 1e-9);
-  assert.ok(roundTripCostSol(s, 'base') < roundTripCostSol(s));
-  assert.ok(Math.abs(minStakeSol(s) - roundTripCostSol(s) / 0.08) < 1e-9);
+test('coûts : aller-retour = 2 transactions + compte du token (Solana seulement)', () => {
+  // ancien fonctionnement : priority fee pleine (payée en entier via pump.fun) et dépôt jamais récupéré
+  const old = { priorityMaxLamports: 2_000_000, maxFeePct: 8, closeAccounts: false };
+  assert.ok(Math.abs(roundTripCostSol(old) - (2 * 0.002005 + ACCOUNT_RENT_SOL)) < 1e-9);
+  assert.ok(roundTripCostSol(old, 'base') < roundTripCostSol(old));
+  assert.ok(Math.abs(minStakeSol(old) - roundTripCostSol(old) / 0.08) < 1e-6);
+  // nouveau : priority 1,5 % de la mise (urgences au max) et dépôt récupéré en fermant le compte
+  const s = { ...DEFAULTS };
+  assert.ok(Math.abs(roundTripCostSol(s, 'solana', 0.05) - (2 * (0.000005 + 0.00075) + CLOSE_TX_SOL)) < 1e-9);
+  assert.ok(roundTripCostSol(s, 'solana', 0.05) / 0.05 < 0.035, 'frais fixes d’un aller-retour de 0,05 SOL : moins de 3,5 %');
+  assert.ok(roundTripCostSol(old, 'solana', 0.05) / 0.05 > 0.11, 'avant : plus de 11 %');
+  const min = minStakeSol(s);
+  assert.ok(Math.abs(roundTripCostSol(s, 'solana', min) - 0.08 * min) < 1e-6, 'mise minimale : frais = 8 %');
 });
 
 test('nombre de positions selon le capital : 25 $ ≈ 0,43 SOL → quelques positions rentables, gros capital → max', () => {

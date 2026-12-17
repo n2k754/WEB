@@ -197,7 +197,12 @@ Tes valeurs ne sont jamais écrasées : décoche le mode et elles reviennent.
   - top 20 % environ pour la dernière place.
 
   Il garde ainsi son capital pour les meilleures occasions au lieu d’acheter les premiers venus. Les autres apparaissent en « pas le meilleur ».
-- **Mise selon le capital** : un trade coûte environ 0,004 SOL (deux transactions + 0,002 SOL de dépôt pour le compte du token). Le bot ne mise jamais un montant sur lequel ces frais dépasseraient `maxFeePct` (8 %) :
+- **Frais réduits pour les petits capitaux** (pensé pour 0,2 SOL) :
+  - **Dépôt récupéré** : acheter un token ouvre un compte qui bloque environ 0,002 SOL. Après une vente totale, le bot ferme ce compte vide et les 0,002 SOL reviennent au wallet. Avant, ils étaient perdus à chaque trade. Réglage : `closeAccounts`.
+  - **Priority fee proportionnée** : via pump.fun, elle est payée en entier à chaque ordre. Elle vaut maintenant 1,5 % de la mise (0,00075 SOL pour 0,05 SOL), au lieu de 0,002 SOL fixes. Les sorties urgentes (rug, créateur qui vend) gardent le maximum pour passer en priorité. Réglages : `priorityPctOfStake`, `priorityMinLamports`, `priorityMaxLamports`.
+  - Résultat pour une mise de 0,05 SOL : les frais fixes d'un aller-retour passent d'environ 0,006 SOL (12 %) à 0,0015 SOL (3 %). Les commissions de pump.fun et le slippage s'y ajoutent toujours.
+  - La réserve passe de 0,03 à 0,02 SOL : moins de capital immobilisé.
+- **Mise selon le capital** : le bot ne mise jamais un montant sur lequel les frais fixes dépasseraient `maxFeePct` (8 %) :
   - mise trop petite → remontée au minimum rentable (environ 0,05 SOL par défaut), dans la limite des plafonds de prudence (liquidité, 25 % du capital, budget de risque) ;
   - pas possible → pas d’achat, et le journal explique pourquoi.
 - **Nombre de positions selon le capital** : par exemple 25 $ (≈ 0,43 SOL) → environ 5 places ; 1 SOL → 8. L’app affiche « N places pour ce capital (mise min. rentable …) ».
@@ -233,7 +238,7 @@ Chaque décision finale garde sa **liste de contrôles** : marché ✓, qualité
 
 **Panneau « Mission · capital confié au bot »** (mobile et PC). Il vérifie honnêtement, à partir du capital au démarrage :
 
-- **Rembourser ses frais de trading** : chaque achat et chaque vente comptent leurs frais réels (transaction + priorité, et 0,002 SOL de dépôt de compte de token à l'achat sur Solana). La case est cochée quand les gains bruts dépassent les frais payés.
+- **Rembourser ses frais de trading** : chaque achat et chaque vente comptent leurs frais réels (transaction + priorité, et 0,002 SOL de dépôt de compte de token à l'achat sur Solana, rendu quand le compte est fermé après la vente). La case est cochée quand les gains bruts dépassent les frais payés.
 - **Rembourser ses coûts** : 0 $ par défaut, car le bot n'utilise ni IA payante ni API payante. Si tu paies un serveur ou un abonnement, indique-le dans Réglages → Mission & Bitcoin.
 - **Faire mieux que l'investissement passif** : comparaison avec « garder ses SOL » et « acheter du Bitcoin au départ ».
 - **Objectif ×10** : barre de progression sans extrapolation. Elle montre où tu en es, pas une promesse.

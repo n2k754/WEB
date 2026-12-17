@@ -49,8 +49,8 @@ export function sizeTrade({ plan, m, pair, solUsd, avail, equity, s, mult: extra
   // 6. Rentabilité : les frais (transactions + dépôt du compte de token) ne doivent pas dépasser maxFeePct % de la mise.
   //    Mise trop petite → remontée au minimum rentable si les plafonds de prudence le permettent, sinon pas d'achat.
   const chain = pair?.chainId || 'solana';
-  const minStake = Math.ceil(minStakeSol(s, chain) * 1000) / 1000;
-  const cost = roundTripCostSol(s, chain);
+  const minStake = Math.max(MIN_TRADE_SOL, Math.ceil(minStakeSol(s, chain) * 1000) / 1000);
+  const cost = roundTripCostSol(s, chain, minStake);
   if (size < minStake) {
     if (minStake <= ceiling) { size = minStake; why.push(`relevée au minimum rentable (${minStake.toFixed(3)} SOL)`); }
     else {
@@ -62,7 +62,7 @@ export function sizeTrade({ plan, m, pair, solUsd, avail, equity, s, mult: extra
   }
   else size = Math.floor(size * 1000) / 1000;
   if (size < MIN_TRADE_SOL) return { sol: 0, why, reason: 'mise inférieure au minimum (0,01 SOL)' };
-  const feePct = Math.round((cost / size) * 1000) / 10;
+  const feePct = Math.round((roundTripCostSol(s, chain, size) / size) * 1000) / 10;
   why.push(`frais ~${feePct}%`);
   return { sol: size, why, feePct };
 }
