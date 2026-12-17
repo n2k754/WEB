@@ -58,7 +58,9 @@ Au lancement, l’app teste réellement chaque service et affiche le résultat :
 | **DexScreener** | scan des nouveaux tokens toutes les 10 s, prix des positions toutes les 3 s |
 | **RugCheck** | rapport de risque (`api.rugcheck.xyz`) avant chaque achat : rejet si score trop haut ou risque critique |
 | **Phantom** | connexion de ton compte (navigateur Phantom), solde, envoi de SOL vers le bot, retraits, ou signature directe des trades |
-| **TradingView** | signaux techniques SOL/USDT et graphiques des positions (moteur TradingView de DexScreener) |
+| **pump.fun** | exécution des achats et des ventes (via PumpPortal), flux des nouveaux tokens en direct |
+| **Padre** | bouton « Ouvrir sur Padre » sur chaque memecoin, pour suivre le token ou trader à la main |
+| **TradingView** | graphiques seulement (aucun ordre ne passe par TradingView) |
 
 Sur l’onglet Bot, touche une tuile de service pour voir uniquement ses actions.
 
@@ -309,10 +311,16 @@ Si un point est rouge, le bot le dit clairement. Tu peux passer outre, mais en c
 
 Ces règles viennent de deux fiches « Agentic » d'un pack de notes (Load a Brain) : la revue des risques avant la mise en service d'un agent qui dépense de l'argent, et les tests d'agents. On juge le résultat, et ça doit marcher à chaque série. Le pack lui-même n'est pas inclus : sa licence interdit de le republier.
 
+## Où le bot trade : pump.fun (et Padre pour regarder)
+
+- **Les ordres passent par pump.fun.** Réglage **« Uniquement les memecoins pump.fun »**, actif par défaut : le bot ne suit et n'achète que les tokens nés sur pump.fun, encore sur la courbe ou passés sur PumpSwap. Il les achète sur pump.fun via PumpPortal, avec une transaction signée sur ton ordinateur par le wallet du bot. Si PumpPortal ne répond pas, il n'achète pas (pas de détour par Jupiter). Pour **vendre**, Jupiter reste en secours, afin de toujours pouvoir sortir d'une position.
+- **TradingView ne passe aucun ordre.** Il n'a jamais servi qu'aux graphiques.
+- **Padre** (trade.padre.gg) est un terminal de trading manuel : il n'offre pas d'accès public pour qu'un bot y passe des ordres. Chaque memecoin a donc un bouton **« Ouvrir sur Padre ↗ »** (vue cerveau et vue experte), pour voir le token et ses trades en direct ou trader à la main. Le lien se règle dans Réglages → pump.fun en temps réel (`{mint}` = adresse du token).
+
 ## Pourquoi pas directement Phantom ou TradingView ?
 
 - **Phantom** demande une validation manuelle pour *chaque* transaction. Deux choix dans l’onglet Wallet : **« Mon Phantom »** (ouvre RugSniper dans le navigateur intégré de Phantom ; le bot prépare les trades et tu les valides) ou **« Wallet bot »** (100 % automatique, recommandé pour sniper). Tu l’alimentes et tu le vides depuis Phantom, et tu peux **l’importer dans Phantom** (*Ajouter un compte → Importer une clé privée*) pour y voir les trades du bot.
-- **TradingView** sert aux graphiques et aux alertes. Il ne peut pas exécuter de swaps sur les DEX (aucun courtier TradingView ne trade les memecoins Solana). Les tokens de quelques minutes n’y sont même pas encore listés, et ses alertes webhook demandent un abonnement payant plus une adresse publique. Le bot fait donc **lui-même l’analyse technique de TradingView** (voir ci-dessous), puis il trade via Jupiter : signature locale et priority fees, la voie la plus rapide.
+- **TradingView** sert aux graphiques et aux alertes. Il ne peut pas exécuter de swaps sur les DEX (aucun courtier TradingView ne trade les memecoins Solana). Les tokens de quelques minutes n’y sont même pas encore listés, et ses alertes webhook demandent un abonnement payant plus une adresse publique. Le bot fait donc **lui-même l’analyse technique** (voir ci-dessous), puis il trade sur pump.fun via PumpPortal : signature locale et priority fees, la voie la plus rapide.
 - **L’app DexScreener** du téléphone n’expose pas ses données aux autres apps. RugSniper lit directement l’API DexScreener (mêmes données). Chaque token a un lien qui ouvre l’app DexScreener.
 
 ## Limites à connaître

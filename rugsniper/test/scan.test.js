@@ -4,7 +4,7 @@ const store = new Map();
 globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) };
 
 const SOL = 'So11111111111111111111111111111111111111112', USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
-const tokens = [['0xB1', 'base'], ['0xB2', 'base'], ['0xB3', 'base'], ['0xB4', 'base'], ['SoL1', 'solana'], ['SoL2', 'solana'], ['0xC1', 'bsc']];
+const tokens = [['0xB1', 'base'], ['0xB2', 'base'], ['0xB3', 'base'], ['0xB4', 'base'], ['SoL1pump', 'solana'], ['SoL2pump', 'solana'], ['0xC1', 'bsc']];
 const reply = x => ({ ok: true, status: 200, json: async () => x, text: async () => JSON.stringify(x) });
 const mkPair = (addr, chain, i) => ({
   chainId: chain, dexId: chain === 'solana' ? 'pumpswap' : 'uniswap', pairAddress: 'PA_' + addr,

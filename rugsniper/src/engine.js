@@ -12,7 +12,7 @@ import { parseOhlcv, technicalRating, taSummary } from './ta.js';
 import { sizeTrade } from './size.js';
 import { capitalSlots, txFeeSol, ACCOUNT_RENT_SOL } from './costs.js';
 import { rankCandidate, RankBook, pickBar } from './pick.js';
-import { Rpc, LiveTrader, PaperTrader } from './trader.js';
+import { Rpc, LiveTrader, PaperTrader, isPumpToken } from './trader.js';
 import { rugcheckSummary } from './services.js';
 import { tokenInfo, configureJupiter } from './jupiter.js';
 
@@ -380,7 +380,9 @@ export class Engine {
     }
     for (const [mint, src] of this.hooks.extraTokens?.() || []) if (!tokens.has(mint)) tokens.set(mint, { src, chain: 'solana' });
     const now = Date.now();
+    const pumpOnly = s.pumpOnly !== false;
     for (const [mint, info] of tokens) {
+      if (pumpOnly && (info.chain || 'solana') === 'solana' && !isPumpToken(mint)) continue; // pump.fun seulement
       const w = this.watch.get(mint);
       if (!w && !this.blacklist.has(mint)) this.watch.set(mint, { src: info.src, chain: info.chain, firstSeen: now, nextCheck: 0, trend: !!info.trend, seenAt: now });
       else if (w && info.trend) { w.trend = true; w.seenAt = now; }
@@ -422,7 +424,8 @@ export class Engine {
       const trendMode = ageNow > s.ageMaxMin && s.huntTrend !== false;
       if (!trendMode && s.huntNew === false && ageNow <= s.ageMaxMin) { w.nextCheck = now + 60_000; continue; }
       const m0 = trendMode ? trendCheck(pair, s, now) : { ...marketCheck(pair, s, now), kind: 'new' };
-      if ((pair.live?.devSoldPct ?? 0) >= this.devBlockPct()) { m0.pass = false; m0.fails.push(`le créateur a vendu ${pair.live.devSoldPct}% de ses tokens`); }
+      if (s.pumpOnly !== false && (pair.chainId || 'solana') === 'solana' && !isPumpToken(mint, pair.dexId)) { m0.pass = false; m0.fails.push('pas un memecoin pump.fun'); }
+      else if ((pair.live?.devSoldPct ?? 0) >= this.devBlockPct()) { m0.pass = false; m0.fails.push(`le créateur a vendu ${pair.live.devSoldPct}% de ses tokens`); }
       else if (s.rugEarlyExit !== false && ((pair.live?.bigSell30 ?? 0) >= (Number(s.rugWhaleSellPct) || 12) || (pair.live?.netOut30 ?? 0) >= (Number(s.rugNetOutPct) || 20))) { m0.pass = false; m0.fails.push(`on vide la réserve (gros vendeur ${pair.live.bigSell30}%, sortie nette ${pair.live.netOut30}% en 30 s)`); }
       else if (pair.live) m0.reasons.push(`pump.fun en direct (${pair.live.buyers5} acheteurs/5 min, courbe ${pair.live.curvePct}%)`);
       const boost = this.hooks.scoreBoost?.(pair, m0); // narratives/actualité (PC)

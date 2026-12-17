@@ -85,6 +85,8 @@ export const DEFAULTS = {
   pumpFastEntry: true,        // rafale d'achats sur un token suivi → analysé tout de suite (sans attendre le cycle)
   pumpDevSellExit: true,      // le créateur vend → vente immédiate de 100 % (et plus aucun achat de ce token)
   pumpTrade: true,            // réel : achat/vente des tokens pump.fun directement via PumpPortal (Jupiter en secours)
+  pumpOnly: true,             // Solana : uniquement les memecoins pump.fun, achetés sur pump.fun (courbe ou PumpSwap) via PumpPortal
+  padreUrl: 'https://trade.padre.gg/trade/solana/{mint}', // lien « Ouvrir sur Padre » ({mint} = adresse du token)
   pumpTrackMin: 20,           // minutes de suivi trade par trade de chaque nouveau token
   pumpTrackMax: 300,          // tokens suivis trade par trade en même temps
 
@@ -244,7 +246,9 @@ export const FIELDS = [
     ['pumpTape', 'Prix pump.fun trade par trade (entrée et sortie instantanées)', 'bool'],
     ['pumpFastEntry', 'Analyse immédiate sur rafale d’achats', 'bool'],
     ['pumpDevSellExit', 'Vente immédiate si le créateur vend', 'bool'],
+    ['pumpOnly', 'Uniquement les memecoins pump.fun, achetés sur pump.fun', 'bool'],
     ['pumpTrade', 'Réel : trader via pump.fun (PumpPortal), Jupiter en secours', 'bool'],
+    ['padreUrl', 'Lien Padre ({mint} = adresse du token)', 'text'],
     ['pumpTrackMin', 'Suivi trade par trade de chaque token (min)', 'num'],
     ['pumpTrackMax', 'Tokens suivis trade par trade', 'num'],
   ]],

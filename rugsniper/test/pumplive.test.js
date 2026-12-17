@@ -176,8 +176,24 @@ test('réel : tokens pump.fun achetés et vendus via PumpPortal (transaction sig
   assert.equal(calls.jup, 0);
 });
 
+test('réel : « pump.fun seulement » → achat sur pump.fun ou rien ; tokens hors pump.fun refusés', async () => {
+  const down = mkTrader({ status: 503 });
+  await assert.rejects(down.t.buy(MINT, 0.1, 1e-7, { dex: 'pumpfun' }), /achat pump\.fun impossible/);
+  assert.equal(down.calls.jup, 0, 'pas d’achat via Jupiter');
+  await assert.rejects(down.t.buy('So1aNaTokenSansSuffixe1111111111111111111', 0.1, 1e-7, { dex: 'raydium' }), /pas un memecoin pump\.fun/);
+  assert.equal(down.calls.jup, 0);
+  const out = await down.t.sell(MINT, 100, 1e-7, { dex: 'pumpfun' }); // vendre reste toujours possible : Jupiter en secours
+  assert.equal(out.sig, 'SIG_JUP');
+  const off = mkTrader();
+  off.t.s.pumpTrade = false;                       // l'ancien réglage ne fait pas passer par Jupiter tant que « pump.fun seulement » est actif
+  await off.t.buy(MINT, 0.1, 1e-7, { dex: 'pumpfun' });
+  assert.equal(off.calls.pp.length, 1);
+  assert.equal(off.calls.jup, 0);
+});
+
 test('réel : PumpPortal indisponible → Jupiter ; ordre déjà envoyé → jamais de second ordre', async () => {
   const down = mkTrader({ status: 503 });
+  down.t.s.pumpOnly = false;
   const b = await down.t.buy(MINT, 0.1, 1e-7, { dex: 'pumpfun' });
   assert.equal(b.sig, 'SIG_JUP');
   assert.match(b.via, /PumpPortal HTTP 503/);
@@ -186,7 +202,7 @@ test('réel : PumpPortal indisponible → Jupiter ; ordre déjà envoyé → jam
   await assert.rejects(failing.t.buy(MINT, 0.1, 1e-7, { dex: 'pumpfun' }), /rejet réseau/);
   assert.equal(failing.calls.jup, 0, 'pas de doublon via Jupiter');
   const off = mkTrader();
-  off.t.s.pumpTrade = false;
+  off.t.s.pumpTrade = false; off.t.s.pumpOnly = false;
   await off.t.buy(MINT, 0.1, 1e-7, { dex: 'pumpfun' });
   assert.equal(off.calls.pp.length, 0, 'réglage coupé : Jupiter seulement');
 });

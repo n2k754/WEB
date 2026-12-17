@@ -9,10 +9,11 @@ const H = 3600e3;
 // Un memecoin établi (10 h) qui repart fort, et un vieux token sans élan
 const PAIRS = {
   TRENDY1pump: { age: 10 * H, mcap: 800_000, liq: 150_000, vol5: 60_000, volH1: 200_000, buys: 150, sells: 50, ch5: 6, h1: 20 },
+  TRENDY2bonk: { age: 10 * H, mcap: 800_000, liq: 150_000, vol5: 60_000, volH1: 200_000, buys: 150, sells: 50, ch5: 6, h1: 20, dex: 'raydium' }, // pas un token pump.fun
   SLEEPY1pump: { age: 30 * H, mcap: 900_000, liq: 120_000, vol5: 3_000, volH1: 80_000, buys: 12, sells: 15, ch5: -1, h1: -4 },
 };
 const mkPair = (addr, x) => ({
-  chainId: 'solana', dexId: 'pumpswap', pairAddress: 'PA_' + addr, url: 'https://dexscreener.com/solana/' + addr,
+  chainId: 'solana', dexId: x.dex || 'pumpswap', pairAddress: 'PA_' + addr, url: 'https://dexscreener.com/solana/' + addr,
   baseToken: { address: addr, symbol: addr.slice(0, 6), name: addr }, quoteToken: { address: SOL, symbol: 'SOL' },
   priceNative: '0.00001', priceUsd: '0.0015', pairCreatedAt: Date.now() - x.age, marketCap: x.mcap,
   liquidity: { usd: x.liq }, volume: { m5: x.vol5, h1: x.volH1 }, txns: { m5: { buys: x.buys, sells: x.sells }, h1: { buys: x.buys * 8, sells: x.sells * 8 } },
@@ -77,7 +78,33 @@ test('moteur : les tendances sont découvertes en tâche de fond, analysées et 
     assert.ok(pos, `acheté : ${JSON.stringify(e.radar.find(x => x.mint === 'TRENDY1pump')?.fails)} ${e.decisions[0]?.why || ''}`);
     assert.equal(pos.hunt, 'trend');
     assert.equal(pos.sel, true);
+    // « pump.fun seulement » (par défaut) : le même memecoin né ailleurs n'est ni suivi ni acheté
+    assert.equal(e.watch.has('TRENDY2bonk'), false);
+    assert.equal(e.positions.some(p => p.mint === 'TRENDY2bonk'), false);
   } finally { e.running = false; e.dispose(); }
+});
+
+test('pump.fun seulement : désactivable, et refus expliqué si un token hors pump.fun arrive quand même', async () => {
+  store.clear();
+  const e = new Engine({ settings: { ...DEFAULTS, pumpOnly: false, useRugcheck: false, useTA: false, confirmScans: 0, brainOn: false } });
+  e.running = true;
+  try {
+    await e.scan();
+    for (let i = 0; i < 400 && !e.trendFound; i++) await new Promise(r => setTimeout(r, 20)); // écart minimal entre deux appels GeckoTerminal
+    e.lastDiscover = Date.now();
+    await e.scan();
+    assert.ok(e.watch.has('TRENDY2bonk'), 'suivi quand le réglage est coupé');
+    // réglage remis : un token hors pump.fun déjà suivi est refusé avec une raison claire
+    for (let i = 0; i < 100 && e.analyzing.size; i++) await new Promise(r => setTimeout(r, 20));
+    e.state.positions = e.state.positions.filter(p => p.mint !== 'TRENDY2bonk'); // (achat éventuel du 1er passage oublié)
+    e.s.pumpOnly = true;                              // écrit dans les réglages (vue sélective)
+    e.watch.set('TRENDY2bonk', { src: 'tendance', chain: 'solana', firstSeen: Date.now(), nextCheck: 0, trend: true, seenAt: Date.now() }); // déjà suivi
+    for (const w of e.watch.values()) w.nextCheck = 0;
+    e.lastDiscover = Date.now();
+    await e.scan();
+    const r = e.radar.find(x => x.mint === 'TRENDY2bonk');
+    assert.ok(r?.fails.includes('pas un memecoin pump.fun'), JSON.stringify(r?.fails));
+  } finally { e.running = false; e.dispose(); for (let i = 0; i < 100 && e.analyzing?.size; i++) await new Promise(r => setTimeout(r, 20)); }
 });
 
 test('chasse : sniping désactivable, tendances désactivables', async () => {

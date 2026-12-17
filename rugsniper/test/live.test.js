@@ -33,7 +33,7 @@ function mockFetch({ executeFails = false } = {}) {
 
 test('trading réel : solde, achat et vente via Jupiter order/execute, sans RPC', async () => {
   const log = mockFetch();
-  const t = new LiveTrader({ ...DEFAULTS, rpcUrl: 'https://rpc.invalid' }, kp);
+  const t = new LiveTrader({ ...DEFAULTS, pumpOnly: false, rpcUrl: 'https://rpc.invalid' }, kp);
   assert.equal(await t.balance(), 0.9);
   const b = await t.buy('MINT', 0.05);
   assert.equal(b.sig, 'SIG123'); assert.equal(b.tokenRaw, 120000000n);
@@ -44,7 +44,7 @@ test('trading réel : solde, achat et vente via Jupiter order/execute, sans RPC'
 
 test('exécution incertaine : pas de deuxième ordre (pas de double achat)', async () => {
   const log = mockFetch({ executeFails: true });
-  const t = new LiveTrader({ ...DEFAULTS, rpcUrl: 'https://rpc.invalid' }, kp);
+  const t = new LiveTrader({ ...DEFAULTS, pumpOnly: false, rpcUrl: 'https://rpc.invalid' }, kp);
   await assert.rejects(t.buy('MINT', 0.05));
   assert.equal(log.filter(l => l.includes('/order') || l.includes('/quote')).length, 1);
 });

@@ -4,6 +4,10 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const link = u => (/^https?:\/\//i.test(String(u || '')) ? esc(u) : '#');   // jamais de javascript: venu d'un flux
+// Liens d'un memecoin Solana : Padre (terminal de trading) et pump.fun. Adresse vérifiée (base58) avant d'entrer dans l'URL.
+const isMint = m => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(m || ''));
+const padreLink = m => link(String(S?.settings?.padreUrl || 'https://trade.padre.gg/trade/solana/{mint}').replace('{mint}', m));
+const pumpLink = m => link(`https://pump.fun/coin/${m}`);
 const fmt = (n, d = 2) => (n == null || !Number.isFinite(+n) ? '—' : (+n).toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d }));
 const usd = n => (n == null ? '—' : n >= 1e6 ? `${fmt(n / 1e6, 2)} M$` : n >= 1e3 ? `${fmt(n / 1e3, 1)} k$` : `${fmt(n, 0)} $`);
 const sgn = (n, d = 2) => (n > 0 ? '+' : '') + fmt(n, d);
@@ -462,8 +466,12 @@ function renderDetail() {
       ${whyList(r.reasons, r.fails)}
       <div class="btns">
         ${p ? `<button class="btn sell" data-sell="${esc(p.id)}">Vendre maintenant</button>` : ''}
-        <a class="btn" href="${link(r.url || p?.url)}" target="_blank" rel="noopener">Voir le graphique ↗</a>
-      </div>`;
+        ${isMint(r.mint || p?.mint) && (r.chain || p?.chain || 'solana') === 'solana' ? `
+        <a class="btn" href="${padreLink(r.mint || p.mint)}" target="_blank" rel="noopener">Ouvrir sur Padre ↗</a>
+        <a class="btn" href="${pumpLink(r.mint || p.mint)}" target="_blank" rel="noopener">pump.fun ↗</a>` : ''}
+        <a class="btn" href="${link(r.url || p?.url)}" target="_blank" rel="noopener">Graphique ↗</a>
+      </div>
+      <p class="muted" style="font-size:12px;margin-top:8px">Le bot achète et vend lui-même sur pump.fun, avec son propre wallet. Padre sert à suivre le token ou à trader à la main.</p>`;
   } else if (n.sw || n.sp) {                              // action US
     const w = n.sw || {}, p = n.sp;
     box.html = `<h3>Neurone sélectionné</h3>

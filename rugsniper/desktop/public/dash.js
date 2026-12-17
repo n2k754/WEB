@@ -335,12 +335,18 @@ function renderTA() {
   const t = selected();
   $('#taSym').textContent = t ? `${t.sym} · ${t.chain}` : '—';
   $('#taOpen').href = t && /^https?:/.test(t.url) ? t.url : '#';
+  // Liens Padre et pump.fun (memecoins Solana) : adresse base58 vérifiée avant d'entrer dans l'URL
+  const sol = t && (t.chain || 'solana') === 'solana' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(t.mint || ''));
+  const padre = String(S?.settings?.padreUrl || 'https://trade.padre.gg/trade/solana/{mint}').replace('{mint}', sol ? t.mint : '');
+  $('#taPadre').href = sol && /^https:\/\//.test(padre) ? padre : '#';
+  $('#taPump').href = sol ? `https://pump.fun/coin/${t.mint}` : '#';
+  $('#taPadre').style.display = $('#taPump').style.display = sol ? '' : 'none';
   const key = t?.pairAddress ? `${t.chain}/${t.pairAddress}` : '';
   const box = $('#taChart');
   if (box.dataset.key !== key) {
     box.dataset.key = key;
     box.innerHTML = key && /^[\w.-]+\/[\w]+$/.test(key)
-      ? `<iframe src="https://dexscreener.com/${key}?embed=1&loadChartSettings=0&trades=0&tabs=0&info=0&chartLeftToolbar=0&chartTheme=dark&theme=dark&chartStyle=1&chartType=usd&interval=1" title="Graphique TradingView (DexScreener)" loading="lazy"></iframe>`
+      ? `<iframe src="https://dexscreener.com/${key}?embed=1&loadChartSettings=0&trades=0&tabs=0&info=0&chartLeftToolbar=0&chartTheme=dark&theme=dark&chartStyle=1&chartType=usd&interval=1" title="Graphique (DexScreener)" loading="lazy"></iframe>`
       : '<small class="muted">Clique un token sur la carte ou une décision pour afficher son graphique.</small>';
   }
   const ta = t?.ta;

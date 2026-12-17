@@ -13,6 +13,7 @@ let lastGoodRpc = null;
 // API « locale » de PumpPortal : renvoie la transaction d'achat/vente pump.fun (courbe ou PumpSwap) à signer soi-même.
 // La clé privée ne quitte jamais l'appareil. PumpPortal prélève une petite commission par trade (voir pumpportal.fun).
 export const PUMPPORTAL_TRADE = 'https://pumpportal.fun/api/trade-local';
+const chainOfMint = m => (/^0x/i.test(String(m)) ? 'evm' : 'solana');
 export const isPumpToken = (mint, dex) => dex === 'pumpfun' || dex === 'pumpswap' || /pump$/.test(String(mint));
 
 export class Rpc {
@@ -145,7 +146,7 @@ export class LiveTrader {
     this.fetch = (...a) => fetch(...a);
   }
 
-  usePump(mint, dex) { return this.s.pumpTrade !== false && isPumpToken(mint, dex); }
+  usePump(mint, dex) { return (this.s.pumpTrade !== false || this.s.pumpOnly !== false) && isPumpToken(mint, dex); }
 
   /** Transaction PumpPortal prête à signer (+ hauteur de bloc limite pour la confirmation). */
   async pumpTx(action, mint, amount, denominatedInSol) {
@@ -227,11 +228,14 @@ export class LiveTrader {
         return { sig, tokenRaw: raw, via: 'pump.fun (PumpPortal)' };
       } catch (e) {
         if (submitted) throw e;
+        // « pump.fun seulement » : on achète sur pump.fun ou pas du tout (les ventes gardent Jupiter en secours pour toujours pouvoir sortir)
+        if (this.s.pumpOnly !== false) throw new Error(`achat pump.fun impossible : ${e.message}`);
         // PumpPortal indisponible : Jupiter prend le relais
         const r = await this.jupBuy(mint, sol).catch(e2 => { throw new Error(`${e.message} | Jupiter : ${e2.message}`); });
         return { ...r, via: `${r.via} (PumpPortal : ${e.message})` };
       }
     }
+    if (this.s.pumpOnly !== false && chainOfMint(mint) === 'solana') throw new Error('pas un memecoin pump.fun : achat refusé (réglage « pump.fun seulement »)');
     return this.jupBuy(mint, sol);
   }
 
