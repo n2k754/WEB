@@ -94,6 +94,29 @@ export const DEFAULTS = {
   pumpTrackMin: 20,           // minutes de suivi trade par trade de chaque nouveau token
   pumpTrackMax: 300,          // tokens suivis trade par trade en même temps
 
+  // --- Sniping pump.fun : achat dans les premières minutes, revente avant le rug (voir src/snipe.js) ---
+  snipeOn: true,              // décider sur le flux en direct pendant les premières minutes de chaque token pump.fun
+  snipeMaxAgeSec: 180,        // fenêtre de sniping (s) : au-delà, le token passe par l'analyse classique
+  snipeMinAgeSec: 4,          // quelques secondes de flux avant de juger
+  snipeMinBuyers: 8,          // acheteurs différents sur 60 s
+  snipeMinBuySol: 1.5,        // SOL achetés sur 60 s
+  snipeMaxSellPct: 35,        // ventes ≤ 35 % des achats (en SOL, 60 s)
+  snipeMaxTopBuyerPct: 35,    // un seul portefeuille ≤ 35 % des achats
+  snipeMaxDevPct: 10,         // le créateur détient ≤ 10 % de l'offre
+  snipeMaxBundle: 3,          // portefeuilles qui achètent dans les 2 s après la création (bundle)
+  snipeMaxBundleSol: 3,
+  snipeMaxCurvePct: 50,       // courbe pump.fun remplie à 50 % max (sinon trop tard)
+  snipeMinScore: 60,
+  snipeStopPct: 18,           // sortie : stop serré
+  snipeTp1Pct: 35,            // TP1 : une partie encaissée (tp1SellPct)
+  snipeTp2Pct: 90,            // tout vendu
+  snipeTrailActPct: 25,
+  snipeTrailPct: 12,
+  snipeMaxHoldMin: 4,         // un snipe ne traîne pas
+  snipeMaxChasePct: 15,       // prix monté de plus de 15 % pendant les vérifications : pas d'achat
+  snipeDeadSec: 20,           // plus aucun achat depuis 20 s : sortie
+  snipeRugcheck: false,       // attendre RugCheck avant un snipe (plus lent ; il ne sait presque rien d'un token de quelques secondes)
+
   // --- Chasse : tous les memecoins Solana ---
   huntNew: true,              // sniping : tokens tout juste sortis (âge ≤ ageMaxMin)
   huntTrend: true,            // tendances : memecoins déjà établis qui repartent (volume qui accélère, acheteurs dominants)
@@ -239,6 +262,24 @@ export const FIELDS = [
     ['watchMax', 'Tokens suivis en même temps', 'num'],
     ['scanBatch', 'Tokens ré-analysés par cycle', 'num'],
     ['pumpLive', 'Flux pump.fun en direct', 'bool'],
+  ]],
+  ['Sniping pump.fun (premières minutes)', [
+    ['snipeOn', 'Sniping sur le flux pump.fun en direct', 'bool'],
+    ['snipeMaxAgeSec', 'Fenêtre de sniping (s)', 'num'],
+    ['snipeMinBuyers', 'Acheteurs différents min (60 s)', 'num'],
+    ['snipeMinBuySol', 'SOL achetés min (60 s)', 'num'],
+    ['snipeMaxSellPct', 'Ventes max (% des achats)', 'num'],
+    ['snipeMaxTopBuyerPct', 'Plus gros acheteur max (% des achats)', 'num'],
+    ['snipeMaxDevPct', 'Part du créateur max (% de l’offre)', 'num'],
+    ['snipeMaxBundle', 'Achats groupés au lancement max (portefeuilles)', 'num'],
+    ['snipeMaxCurvePct', 'Courbe remplie max (%)', 'num'],
+    ['snipeMinScore', 'Note sniping min', 'num'],
+    ['snipeStopPct', 'Snipe : stop (%)', 'num'],
+    ['snipeTp1Pct', 'Snipe : TP1 (%)', 'num'],
+    ['snipeTp2Pct', 'Snipe : tout vendre à (%)', 'num'],
+    ['snipeMaxHoldMin', 'Snipe : durée max (min)', 'num'],
+    ['snipeDeadSec', 'Snipe : sortie si plus d’achat depuis (s)', 'num'],
+    ['snipeRugcheck', 'Snipe : attendre RugCheck (plus lent)', 'bool'],
   ]],
   ['Chasse : tous les memecoins Solana', [
     ['huntNew', 'Sniping : tokens tout juste sortis', 'bool'],

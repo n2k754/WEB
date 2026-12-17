@@ -137,6 +137,38 @@ Le tableau de bord complet (tous les panneaux et tous les réglages) reste dispo
 
 Le serveur n’écoute que sur ton PC (127.0.0.1). Aucune autre machine ni aucun site web ne peut le piloter. Le wallet est chiffré dans `rugsniper/data/`. Garde ce dossier pour toi et sauvegarde ta clé privée.
 
+## Sniping pump.fun : acheter dans les premières secondes, revendre avant le rug
+
+Pendant les 3 premières minutes de chaque token pump.fun, le bot décide sur le **flux en direct** (trade par trade). Il n'attend ni DexScreener ni bougies : un token de 30 secondes n'en a pas encore. Tous les seuils sont en SOL.
+
+**Il achète quand** le lancement montre un intérêt réel :
+- au moins 8 acheteurs différents et 1,5 SOL d'achats en 60 s (10 acheteurs en mode très sélectif) ;
+- des achats qui accélèrent, avec peu de ventes (au plus 35 % des achats) ;
+- une courbe pump.fun remplie à moins de 50 %, sinon c'est trop tard.
+
+L'achat du créateur ne compte pas comme de l'intérêt.
+
+**Il refuse les pièges typiques d'un rug, avant d'acheter :**
+- le créateur garde plus de 10 % de l'offre (8 % en mode sélectif) : il pourrait tout vendre d'un coup ;
+- des **achats groupés** juste après la création (« bundle », plus de 3 portefeuilles dans les 2 premières secondes) : souvent le créateur qui s'achète lui-même ;
+- un seul portefeuille fait plus de 35 % des achats ;
+- plus personne n'achète depuis 15 s, ou le créateur a déjà vendu.
+
+**Il achète tout de suite.** Un token sur la courbe pump.fun n'a ni mint authority ni freeze authority : le programme les verrouille. RugCheck ne sait presque rien d'un token de quelques secondes, donc le bot ne l'attend pas (réglage `snipeRugcheck` pour l'exiger quand même).
+
+**Il revend vite, avant le rug :**
+- TP1 à +35 % (une partie vendue), tout vendu à +90 % ;
+- stop à −18 %, trailing stop, 4 min au maximum ;
+- sortie si plus personne n'achète depuis 20 s ;
+- les alarmes anti-rug restent actives : créateur qui vend, gros portefeuille ou foule qui vide la réserve.
+
+Après 3 minutes, un token passe par l'analyse classique décrite plus bas. Dans la vue cerveau, les neurones en sniping ont un anneau rose. Tous les seuils se règlent dans **Réglages → Sniping pump.fun**.
+
+Limites :
+- le bundle n'est détectable que pour les tokens vus dès leur création ;
+- des achats du même bloc peuvent arriver avant l'abonnement au token ;
+- aucun filtre n'arrête tous les rugs. Teste en simulation avant de passer en réel.
+
 ## pump.fun en temps réel (achat et vente réactifs)
 
 Le bot suit les memecoins pump.fun **trade par trade** (WebSocket PumpPortal), sans attendre DexScreener :

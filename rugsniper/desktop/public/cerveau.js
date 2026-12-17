@@ -364,7 +364,7 @@ function frame(now) {
       c.globalAlpha = n.a * (n.cat === 'no' ? 0.55 : 1);
     }
     c.fillStyle = col; c.beginPath(); c.arc(n.x, n.y, r, 0, Math.PI * 2); c.fill();
-    if (n.kind === 'trend') { c.strokeStyle = '#ff9f43'; c.lineWidth = 1.6; c.beginPath(); c.arc(n.x, n.y, r + 2.6, 0, Math.PI * 2); c.stroke(); }   // anneau orange : tendance
+    if (n.kind === 'trend' || n.kind === 'snipe') { c.strokeStyle = n.kind === 'trend' ? '#ff9f43' : '#ff4fd8'; c.lineWidth = 1.6; c.beginPath(); c.arc(n.x, n.y, r + 2.6, 0, Math.PI * 2); c.stroke(); }   // anneau orange : tendance · rose : sniping
     c.fillStyle = 'rgba(255,255,255,.75)'; c.beginPath(); c.arc(n.x - r * 0.3, n.y - r * 0.3, r * 0.35, 0, Math.PI * 2); c.fill();
     if (fire > 0.05) { c.strokeStyle = col; c.lineWidth = 1.5; c.globalAlpha = fire * n.a; c.beginPath(); c.arc(n.x, n.y, r + (1 - fire) * 14, 0, Math.PI * 2); c.stroke(); }
     if (n.id === sel || n.id === hover) {
@@ -450,7 +450,7 @@ function renderDetail() {
     const r = n.r || {}, p = n.p;
     box.html = `<h3>Neurone sélectionné</h3>
       <h2>${esc(n.label)}</h2><div class="muted">${esc(r.name || p?.name || '')} · ${esc(r.chain || p?.chain || 'solana')}${r.theme || p?.theme ? ` · ${esc(r.theme || p.theme)}` : ''}</div>
-      <div style="margin-top:6px;font-size:13px">${n.kind === 'trend' ? '🔥 <b>Tendance</b> : memecoin déjà établi qui repart (volume qui accélère)' : '🍼 <b>Tout juste sorti</b> : sniping dès les premières minutes'}${r.age != null ? ` · ${r.age >= 2880 ? `${Math.round(r.age / 1440)} j` : r.age >= 120 ? `${Math.round(r.age / 60)} h` : `${Math.round(r.age)} min`}` : ''}</div>
+      <div style="margin-top:6px;font-size:13px">${n.kind === 'trend' ? '🔥 <b>Tendance</b> : memecoin déjà établi qui repart (volume qui accélère)' : n.kind === 'snipe' ? '🎯 <b>Sniping</b> : jugé sur le flux pump.fun en direct, dès ses premières secondes' : '🍼 <b>Tout juste sorti</b> : premières minutes'}${r.age != null && r.age < 3 && n.kind === 'snipe' ? ` · ${Math.round(r.age * 60)} s` : r.age != null ? ` · ${r.age >= 2880 ? `${Math.round(r.age / 1440)} j` : r.age >= 120 ? `${Math.round(r.age / 60)} h` : `${Math.round(r.age)} min`}` : ''}</div>
       ${verdict(n)}
       ${p ? '' : scoreBar(n)}
       <div class="facts">${p ? `
@@ -529,8 +529,8 @@ function render() {
   if (isCrypto(m)) {
     live = S.mode === 'live';
     mode = live ? 'ARGENT RÉEL' : 'SIMULATION · argent fictif';
-    const nT = all.filter(n => n.kind === 'trend').length;
-    head = on ? `Le cerveau analyse ${all.length} ${mk.what} en direct : ${all.length - nT} tout juste sortis, ${nT} en tendance.` : 'Le cerveau est en pause : il n’achète rien.';
+    const nT = all.filter(n => n.kind === 'trend').length, nS = all.filter(n => n.kind === 'snipe').length;
+    head = on ? `Le cerveau analyse ${all.length} ${mk.what} en direct : ${nS} en sniping (premières secondes), ${all.length - nT - nS} tout juste sortis, ${nT} en tendance.` : 'Le cerveau est en pause : il n’achète rien.';
     sub = on ? `<b>${k('go')}</b> prometteurs · <b>${k('wait')}</b> en observation · <b>${S.positions.length}</b> position${S.positions.length > 1 ? 's' : ''} ouverte${S.positions.length > 1 ? 's' : ''}. ${S.settings.selective !== false ? 'Mode très sélectif : il n’achète que les meilleurs, dès les premières secondes sur pump.fun.' : 'Il achète et revend seul selon tes règles.'}`
       : `Appuie sur Démarrer pour qu’il cherche des ${mk.what} à acheter.${S.positions.length ? ' Les positions ouvertes restent surveillées et seront vendues selon les règles.' : ''}`;
     const solPx = S.sol?.at(-1)?.[1];
@@ -566,7 +566,7 @@ function render() {
   $('#headline').html = head; $('#sub').html = sub;
   $('#kpis').html = kpis.map(([l, v, s]) => `<div class="kpi"><small>${l}</small><b>${v}</b>${s ? `<small>${s}</small>` : ''}</div>`).join('');
   $('#legend').html = Object.entries(LEGEND[legendKey()]).map(([c, l]) => `<span><i style="background:${CAT[c].c};box-shadow:0 0 8px ${CAT[c].c}"></i>${esc(l)} (${k(c)})</span>`).join('')
-    + (isCrypto(m) ? `<span><i style="background:transparent;border:2px solid #ff9f43;width:12px;height:12px"></i>Tendance (${all.filter(n => n.kind === 'trend').length})</span>` : '');
+    + (isCrypto(m) ? `<span><i style="background:transparent;border:2px solid #ff4fd8;width:12px;height:12px"></i>Sniping (${all.filter(n => n.kind === 'snipe').length})</span><span><i style="background:transparent;border:2px solid #ff9f43;width:12px;height:12px"></i>Tendance (${all.filter(n => n.kind === 'trend').length})</span>` : '');
   $('#count').html = `${all.length} neurone${all.length > 1 ? 's' : ''}<br>${S.feeds?.pump?.status && isCrypto(m) ? `pump.fun : ${esc(S.feeds.pump.status)}` : ''}`;
   renderPositions(m);
   renderWhy(m);
@@ -584,6 +584,14 @@ const WHY = [
   [/pas un memecoin pump\.fun/, 'pas un memecoin pump.fun'],
   [/créateur a vendu/, 'le créateur vend ses tokens'],
   [/vide la réserve/, 'de gros vendeurs vident la réserve'],
+  [/achats groupés/, 'achats groupés au lancement (bundle)'],
+  [/créateur détient/, 'le créateur garde trop de tokens'],
+  [/plus gros acheteur/, 'un seul gros acheteur (il peut tout revendre)'],
+  [/acheteurs\/60 s|aucun acheteur|dernier achat/, 'pas assez d’acheteurs'],
+  [/SOL achetés/, 'pas assez de volume'],
+  [/ventes \d+% des achats/, 'trop de vendeurs face aux acheteurs'],
+  [/^courbe \d+%/, 'trop tard : déjà bien monté'],
+  [/note sniping/, 'pas assez prometteur'],
   [/vol5m|vs l'heure/, 'pas assez de volume'],
   [/achats\/5m/, 'pas assez d’acheteurs'],
   [/ratio A\/V/, 'trop de vendeurs face aux acheteurs'],
@@ -591,6 +599,7 @@ const WHY = [
   [/^liq/, 'pas assez d’argent dans le pool (dur à revendre)'],
   [/^(5m|1h) -/, 'prix en baisse'],
   [/^(5m|1h) \d/, 'déjà trop monté (risque d’acheter le sommet)'],
+  [/^âge \d+ s/, 'trop jeune pour juger (quelques secondes)'],
   [/^âge/, 'âge hors de la zone visée'],
   [/technique|RSI|MACD/i, 'analyse technique défavorable'],
   [/gain\/risque|R:R|< \d/, 'gain possible trop faible par rapport au risque'],

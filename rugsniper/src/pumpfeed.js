@@ -5,6 +5,7 @@
 //   et est prévenu dès que le créateur vend (signal de rug).
 // Fonctionne dans le navigateur (app mobile) comme dans Node 22 (version PC). S'il est coupé, le bot continue avec DexScreener.
 import { SOL_MINT } from './config.js';
+import { snipeStats } from './snipe.js';
 
 const URL_WS = 'wss://pumpportal.fun/api/data';
 const VIRTUAL_SOL = 30;          // réserve virtuelle de départ d'une courbe pump.fun (le reste est du vrai SOL)
@@ -85,7 +86,7 @@ export class PumpFeed {
       this.tokens.set(m.mint, { t: now, handed: false, src: 'pump.fun live' });
       this.status.total++;
       this.times.push(now);
-      const T = this.track(m.mint, now, { name: m.name, symbol: m.symbol, dev: m.traderPublicKey, devTokens: Number(m.initialBuy) || 0, created: now, curve: m.bondingCurveKey });
+      const T = this.track(m.mint, now, { name: m.name, symbol: m.symbol, dev: m.traderPublicKey, devTokens: Number(m.initialBuy) || 0, created: now, curve: m.bondingCurveKey, seenAtCreate: true });
       this.price(T, m);
       if (Number(m.solAmount) > 0) T.trades.push({ t: now, b: true, sol: Number(m.solAmount), p: T.price, who: m.traderPublicKey });
       const n = this.subscribedCount();
@@ -183,7 +184,7 @@ export class PumpFeed {
       txns: { m5: { buys, sells: w5.length - buys }, h1: { buys: T.trades.filter(x => x.b).length, sells: T.trades.filter(x => !x.b).length } },
       priceChange: { m5: Math.round((T.price / p0 - 1) * 1000) / 10 },
       pairCreatedAt: T.created, marketCap: mcap, fdv: mcap, info: {},
-      live: { t: T.last, devSoldPct: Math.round(T.devSoldPct), buyers5: new Set(w5.filter(x => x.b).map(x => x.who)).size, curvePct: Math.min(100, Math.round((realSol / 85) * 100)), ...flow30(T, now, realSol) },
+      live: { t: T.last, devSoldPct: Math.round(T.devSoldPct), buyers5: new Set(w5.filter(x => x.b).map(x => x.who)).size, curvePct: Math.min(100, Math.round((realSol / 85) * 100)), ...flow30(T, now, realSol), snipe: snipeStats(T, now) },
     };
   }
 

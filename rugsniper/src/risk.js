@@ -164,6 +164,10 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
     if ((L.netOut30 ?? 0) >= out) return { pct: 100, reason: `ANTI-RUG : ${L.netOut30}% de la réserve sortie en 30 s`, urgent: true };
   }
 
+  // 1 ter. Snipe : plus personne n'achète → le token meurt, on sort avant que les premiers acheteurs ne vendent tout
+  if (pos.plan?.snipe && L?.snipe && L.snipe.lastBuySec >= (Number(s.snipeDeadSec) || 20) && pnl < (pos.plan.tp1Pct || 35))
+    return { pct: 100, reason: `snipe : plus d'acheteurs depuis ${L.snipe.lastBuySec} s (${pnl.toFixed(1)}%)` };
+
   // Plan décidé par le bot à l'entrée (sinon : seuils fixes des Réglages).
   const x = s.autoPrice !== false && pos.plan ? pos.plan : null;
   const stopLoss = x ? x.stopPct : s.stopLossPct;

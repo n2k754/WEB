@@ -4,6 +4,7 @@ import { brainContext, decide, featOf } from './brain.js';
 import { riskGate } from './riskgate.js';
 import { selectiveView, isSelective, SELECTIVE_DEV_SELL_PCT } from './selective.js';
 import { usdFactor, scaledView } from './usdscale.js';
+import { inSnipeWindow, snipeCheck, snipePlan, snipeSafety } from './snipe.js';
 import { qualityCheck } from './quality.js';
 import { recordSample, timingDecision } from './timing.js';
 import { evmSafetyCheck } from './evm.js';
@@ -426,7 +427,8 @@ export class Engine {
       const ageNow = pair.pairCreatedAt ? (now - pair.pairCreatedAt) / 60000 : 0;
       const trendMode = ageNow > s.ageMaxMin && s.huntTrend !== false;
       if (!trendMode && s.huntNew === false && ageNow <= s.ageMaxMin) { w.nextCheck = now + 60_000; continue; }
-      const m0 = trendMode ? trendCheck(pair, sx, now) : { ...marketCheck(pair, sx, now), kind: 'new' };
+      const snipeMode = !trendMode && inSnipeWindow(pair, s);   // premières minutes, flux pump.fun en direct : sniping
+      const m0 = trendMode ? trendCheck(pair, sx, now) : snipeMode ? snipeCheck(pair, s) : { ...marketCheck(pair, sx, now), kind: 'new' };
       if (s.pumpOnly !== false && (pair.chainId || 'solana') === 'solana' && !isPumpToken(mint, pair.dexId)) { m0.pass = false; m0.fails.push('pas un memecoin pump.fun'); }
       else if ((pair.live?.devSoldPct ?? 0) >= this.devBlockPct()) { m0.pass = false; m0.fails.push(`le créateur a vendu ${pair.live.devSoldPct}% de ses tokens`); }
       else if (s.rugEarlyExit !== false && ((pair.live?.bigSell30 ?? 0) >= (Number(s.rugWhaleSellPct) || 12) || (pair.live?.netOut30 ?? 0) >= (Number(s.rugNetOutPct) || 20))) { m0.pass = false; m0.fails.push(`on vide la réserve (gros vendeur ${pair.live.bigSell30}%, sortie nette ${pair.live.netOut30}% en 30 s)`); }
@@ -440,6 +442,13 @@ export class Engine {
       this.pushRadar({ mint, pair, src: w.src, ...m0, stage: live ? 'simulation seulement' : m0.pass ? 'candidat' : 'filtré' });
       if (m0.pass) passed++;
       if (live) { w.nextCheck = now + 60_000; continue; }
+      // Sniping : décision sur le flux en direct, achat immédiat (pas de bougies ni de confirmation à attendre)
+      if (snipeMode) {
+        if (!m0.pass) { this.funnel.filtered++; w.nextCheck = now + 1_000; continue; }
+        this.snipe({ mint, pair, m: m0, src: w.src }, sol);
+        w.nextCheck = now + 3_000;
+        continue;
+      }
       const retryIn = pair.live ? 1_500 : trendMode ? 5_000 : m0.ageMin <= 10 ? 8_000 : 20_000; // flux en direct : revu souvent, sans coût réseau // sniper : les tokens très jeunes sont revus plus souvent
       if (!m0.pass) { this.funnel.filtered++; w.nextCheck = now + retryIn; continue; }
       // 1) qualité : volume truqué, liquidité ridicule, pump déjà fait, vendeurs dominants
@@ -544,6 +553,25 @@ export class Engine {
     }
   }
 
+  /** Lance l'achat d'un snipe (même chemin que les autres achats : places, solde, prix frais, mise), sans attendre le cycle. */
+  snipe(c, solUsdPrice) {
+    const { mint, pair, m } = c;
+    if (!this.running || this.positions.some(p => p.mint === mint) || this.analyzing.has(mint) || this.opening.has(mint) || this.busy.has(mint)) return;
+    if (this.positions.length + this.opening.size + this.analyzing.size >= this.maxSlots()) {
+      this.pushRadar({ mint, pair, src: c.src, ...m, fails: [...m.fails, 'toutes les places sont prises'], stage: 'candidat' });
+      return;
+    }
+    const gate = this.checkGate();
+    if (!gate.pass) { this.pushRadar({ mint, pair, src: c.src, ...m, fails: [...m.fails, ...gate.blocks], stage: 'garde-fou ⛔' }); return; }
+    const S = pair.live.snipe;
+    m.checks = [{ k: 'Sniping', ok: true, txt: `${S.ageSec} s · ${S.buyers60} acheteurs et ${S.buySol60} SOL en 60 s · ventes ${S.sellPct}% · plus gros acheteur ${S.topBuyerPct}% · créateur ${S.devPct}% · courbe ${pair.live.curvePct}%` }];
+    this.analyzing.add(mint);
+    this.analyzingKeys.set(mint, { chain: 'solana', key: `solana:${String(pair.baseToken.symbol).toLowerCase()}` });
+    this.tryEnter({ ...c, plan: snipePlan(this.s), snipe: true }, solUsdPrice)
+      .catch(e => this.log(`Snipe ${pair.baseToken.symbol} : ${e.message}`, 'err'))
+      .finally(() => { this.analyzing.delete(mint); this.analyzingKeys.delete(mint); this.onUpdate(); });
+  }
+
   /** Garde-fou de risque : PASS/BLOCK avant tout nouvel achat. Prévient (alerte) quand l'état change. */
   checkGate() {
     const invested = this.positions.reduce((a, p) => a + (p.solIn - (p.solOut || 0)), 0) + this.reservedSol;
@@ -608,7 +636,7 @@ export class Engine {
     this.safetyFor(mint, pair).catch(() => {});
   }
 
-  async tryEnter({ mint, pair, m, brain, src, feat, plan: planIn }, solUsdPrice) {
+  async tryEnter({ mint, pair, m, brain, src, feat, plan: planIn, snipe = false }, solUsdPrice) {
     const s = this.s;
     const sym = pair.baseToken.symbol;
     // Le bot décide du prix : gain possible vs risque (calcul local, avant les appels réseau anti-rug).
@@ -625,7 +653,9 @@ export class Engine {
     if (plan) steps.push({ k: 'Gain/risque', ok: true, txt: `${plan.why} · cible +${plan.tp2Pct}% / stop −${plan.stopPct}%` });
     const tAnalysis = Date.now();
     const tc = Date.now();
-    const sc = await this.safetyFor(mint, pair);
+    // Snipe : un token sur la courbe pump.fun n'a ni mint ni freeze authority ; ses pièges (créateur, bundle, gros acheteur)
+    // ont déjà été vérifiés sur le flux. On n'attend pas RugCheck, qui ne sait encore rien d'un token de quelques secondes.
+    const sc = snipe && this.s.snipeRugcheck !== true && pair.live?.snipe ? snipeSafety(pair) : await this.safetyFor(mint, pair);
     this.stats.checked++;
     this.stats.checkMs = Date.now() - tc;
     if (sc.rugcheck) this.log(`${sc.rugcheck.pass ? '✓' : '✗'} ${sym} : ${sc.rugcheck.label}`, sc.rugcheck.pass ? 'ok' : 'warn', 'rug');

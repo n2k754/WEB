@@ -13,6 +13,11 @@ export const SELECTIVE = {
   bestPickTop: ['min', 25],       // seulement le top 25 % des candidats récents
   maxH1Pct: ['min', 200],         // pas de token déjà monté de +200 % en 1 h
   change5mMax: ['min', 80],       // pas d'achat en pleine chandelle verticale
+  // sniping (premières minutes sur le flux pump.fun)
+  snipeMinScore: ['max', 68],     // note de sniping
+  snipeMinBuyers: ['max', 10],    // au moins 10 acheteurs différents en 60 s
+  snipeMaxDevPct: ['min', 8],     // le créateur garde au plus 8 % de l'offre
+  snipeMaxTopBuyerPct: ['min', 30], // aucun portefeuille ne fait plus de 30 % des achats
 };
 /** Créateur qui vend : en mode sélectif, la moindre vente (≥ 1 %) suffit à écarter le token. */
 export const SELECTIVE_DEV_SELL_PCT = 1;
