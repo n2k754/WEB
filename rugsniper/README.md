@@ -1,4 +1,4 @@
-# 🎯 RugSniper — bot de trading de memecoins Solana (app mobile)
+# 🎯 RugSniper — bot de sniping de memecoins Solana (app mobile)
 
 Application mobile installable (PWA) qui :
 
@@ -9,7 +9,7 @@ Application mobile installable (PWA) qui :
 5. **décide lui-même des prix** : pour chaque token, le bot estime le *gain possible* (score, place pour monter, flux acheteur, jeunesse) et le *risque* (volatilité), n'achète que si gain ≥ 2 × risque, refuse de courir après un prix qui a déjà bondi pendant l'analyse (ou qui chute), puis fixe sa propre **cible, son stop, son trailing et sa durée** pour cette position ;
 6. **revend automatiquement** : TP1 puis stop remonté au prix d'entrée, cible, trailing, sortie si l'élan retombe, durée max (prolongée si le token reste fort), et **sortie d’urgence anti-rug** (liquidité retirée, chute brutale, pression vendeuse).
 
-L’idée : acheter les memecoins qui ont une vraie chance de monter (flux acheteur, élan, au moins 3 minutes d’historique : **pas de sniping**) et les revendre au bon moment, *avant* que le dev ou les gros holders ne vident la liquidité.
+L’idée « sniper les rugs » : entrer tôt sur les tokens qui ont du flux acheteur et sortir *avant* que le dev ou les gros holders ne vident la liquidité.
 
 ## Installation sur le téléphone
 
@@ -19,6 +19,16 @@ L’idée : acheter les memecoins qui ont une vraie chance de monter (flux achet
 2. Android : bouton **📲 Installer** dans l’app, ou menu ⋮ → *Installer l’application*.
    iPhone : bouton Partager → *Sur l’écran d’accueil*.
 3. L’icône RugSniper apparaît sur ton écran d’accueil.
+
+## 🎯 Tableau de bord Sniper : wallet et PnL en direct (téléphone et Mac)
+
+C'est l'écran d'accueil : onglet **🎯 Sniper** sur le téléphone, `http://localhost:7777` sur le Mac (le cerveau est passé sur `/cerveau`, la vue experte reste sur `/expert`). Le même code sert les deux.
+
+- **Wallet en direct** : valeur totale (SOL libre + positions au prix du moment), en SOL ou en $. Courbe **Direct** (un point par seconde sur 15 min), **1 h**, **24 h** ou **Tout**, avec la ligne du capital de départ ; survole la courbe pour voir la valeur à chaque instant.
+- **PnL** : total (depuis le départ, en SOL, % et $), **aujourd'hui**, et **latent** (positions encore ouvertes). Les trades fermés comptent **frais compris** (frais de réseau, dépôt du compte).
+- **Positions ouvertes** : mise, valeur, PnL, objectif (« vise x2 », « x2 ✓ · vise x3 »), bouton Vendre, et Tout vendre.
+- **PnL par trade** (40 derniers), **lancements pump.fun en direct** (acheté / sain / écarté, avec la raison), **historique** (multiplicateur, raison de la vente) et **journal**.
+- **Réglages du sniper** sur le même écran : sniping auto, 100 % sniping, mise max (% du capital), paliers de vente (x2,3,10), stop loss, slippage, positions max.
 
 ## 🧠 Écran « Cerveau » (mobile)
 
@@ -53,7 +63,7 @@ Le bot n'achète que si le gain possible vaut le risque et les frais. Il revend 
 - **Serveur 24 h/24** (`server/`, `Dockerfile`, `SERVER.md`) : même moteur que l'app, en simulation uniquement, tableau de bord protégé par jeton, reprise automatique après redémarrage. Voir `SERVER.md` pour le déploiement.
 - **Plusieurs positions en parallèle** (8 par défaut) : analyses, achats et ventes partent en même temps, avec réservation du solde pour ne jamais dépasser le maximum.
 - **Dashboard néon** (inspiré d'une vidéo) : streak, carte de liquidité en bulles, courbe d'equity, order flow, analytics, log d'exécution.
-- **Tokens récents** : scan toutes les 2 s, tokens de 3 à 30 min (jamais avant 3 min d'historique, `ageMinMin`), re-analyse toutes les 8 s pour les tokens de moins de 10 min.
+- **Mode sniper** : scan toutes les 4 s, tokens de 0 à 30 min, re-analyse toutes les 8 s pour les tokens de moins de 10 min, priorité aux plus frais.
 - Réglages → *Le bot décide des prix* : désactive-le pour revenir aux seuils fixes (TP/SL) de la section *Sorties fixes*.
 
 ## Démarrer
@@ -152,17 +162,6 @@ Le tableau de bord complet (tous les panneaux et tous les réglages) reste dispo
 
 Le serveur n’écoute que sur ton PC (127.0.0.1). Aucune autre machine ni aucun site web ne peut le piloter. Le wallet est chiffré dans `rugsniper/data/`. Garde ce dossier pour toi et sauvegarde ta clé privée.
 
-## Pas de sniping : il achète ce qui peut monter, et vend au bon moment
-
-Le sniping a été retiré. Le bot n'achète **jamais un token de quelques secondes**. Un token doit avoir au moins **3 minutes d'historique** (`ageMinMin`) pour que l'élan soit mesurable : acheteurs, volume, ventes et comportement du créateur. Ensuite il passe tout le circuit : qualité, analyse technique, timing, anti-rug, gain/risque, classement.
-
-Il revend au bon moment selon le plan fixé à l'achat :
-- prise de profit partielle, puis stop remonté au prix d'entrée ;
-- cible ;
-- suiveur qui protège les gains ;
-- sortie quand l'élan retombe ;
-- sorties d'urgence anti-rug.
-
 ## 🔁 Boucle de profit : plusieurs memecoins en même temps, revendus en bénéfice, en continu
 
 Tant que tu ne l'arrêtes pas, le bot répète la même boucle :
@@ -189,22 +188,73 @@ Réglage `sellAtX` (Réglages → « Vente automatique en profit »), par défau
 
 **Sur Mac**, la boucle tourne tant que la fenêtre du bot est ouverte : le Mac ne se met pas en veille. En cas d'erreur imprévue, le bot redémarre tout seul en 5 s et reprend ses positions. **Sur téléphone**, elle tourne tant que l'app est ouverte au premier plan.
 
-## Infos X et pump.fun
+## Sniping pump.fun : acheter dans les premières secondes, revendre avant le rug
 
-Pour les tokens pump.fun proches d'un achat, le bot lit les infos du token :
-- les métadonnées pump.fun (fichier IPFS) : compte X, Telegram, site ;
-- l'API du site pump.fun : autres tokens du même créateur, commentaires.
+Pendant les 3 premières minutes de chaque token pump.fun, le bot décide sur le **flux en direct** (trade par trade). Il n'attend ni DexScreener ni bougies : un token de 30 secondes n'en a pas encore. Tous les seuils sont en SOL.
 
-Effets sur la décision :
-- **créateur en série** (3 autres tokens ou plus en 24 h, 2 en mode sélectif, `maxCreatorCoins`) : refusé ;
-- réseaux renseignés, buzz X et créateur qui a déjà réussi : petit bonus de note (10 points max) ;
-- infos indisponibles : neutre.
+**Il achète quand** le lancement montre un intérêt réel :
+- au moins 8 acheteurs différents et 1,5 SOL d'achats en 60 s (10 acheteurs en mode très sélectif) ;
+- des achats qui accélèrent, avec peu de ventes (au plus 35 % des achats) ;
+- une courbe pump.fun remplie à moins de 50 %, sinon c'est trop tard.
 
-**Infos X (option, clé à toi).** Vue experte → bouton **Clé X** : colle le *Bearer Token* d'une app créée sur console.x.com. La clé reste sur ton PC (`data/xapi.json`, ou la variable `X_BEARER_TOKEN`) et n'est envoyée qu'à X. Le bot compte minute par minute les posts qui citent l'adresse des tokens proches d'un achat et des tokens en position. Si la position est en bénéfice d'au moins 10 % (`xExitMinPct`) et que ces posts tombent à moins de la moitié des 5 minutes d'avant, il **vend pour garder le bénéfice**.
+L'achat du créateur ne compte pas comme de l'intérêt.
 
-L'API X est **payante à l'usage**, environ 0,005 $ par appel. Les appels sont plafonnés à 60 par heure (`xMaxPerHour`), soit 0,30 $/h au plus.
+**Il refuse les pièges typiques d'un rug, avant d'acheter :**
+- le créateur garde plus de 10 % de l'offre (8 % en mode sélectif) : il pourrait tout vendre d'un coup ;
+- des **achats groupés** juste après la création (« bundle », plus de 3 portefeuilles dans les 2 premières secondes) : souvent le créateur qui s'achète lui-même ;
+- un seul portefeuille fait plus de 35 % des achats ;
+- plus personne n'achète depuis 15 s, ou le créateur a déjà vendu.
 
-L'API du site pump.fun n'est **pas officielle** : si elle change ou refuse, le bot continue sans elle.
+**Il achète tout de suite.** Un token sur la courbe pump.fun n'a ni mint authority ni freeze authority : le programme les verrouille. RugCheck ne sait presque rien d'un token de quelques secondes, donc le bot ne l'attend pas (réglage `snipeRugcheck` pour l'exiger quand même).
+
+**100 % sniping (par défaut, `snipeOnly`).** Le bot n'achète que ça : ni tendances ni analyse classique. Il n'interroge même plus DexScreener pour découvrir des tokens, tout vient du flux pump.fun. Si tu désactives ce réglage, un token de plus de 3 minutes passe par l'analyse classique décrite plus bas.
+
+**Revente : par paliers x2 / x3 / x10** (`sellAtX`, voir « Vente automatique à x2, x3, x10 » plus haut ; champ vide → tout vendu dès ×`snipeTargetX`), sauf exceptions :
+- **Danger, il vend avant ×2** :
+  - les alarmes de rug d'abord : créateur qui vend, gros portefeuille ou foule qui vide la réserve, chute brutale ;
+  - stop à −20 % ;
+  - plus personne n'achète depuis 20 s ;
+  - 8 min au maximum.
+- **Gains qui fondent, il vend avant ×2** : après +50 %, un recul de 20 % depuis le plus haut fait tout vendre.
+- **Sans paliers, si ça monte encore fort à ×2** (achats qui accélèrent, peu de ventes) : il vend 80 % et garde 20 %. Ce reste est vendu au premier recul de 15 %, à ×5, ou si plus personne n'achète. Dans la vue cerveau, les neurones en sniping ont un anneau rose. Tous les seuils se règlent dans **Réglages → Sniping pump.fun**.
+
+Limites :
+- le bundle n'est détectable que pour les tokens vus dès leur création ;
+- des achats du même bloc peuvent arriver avant l'abonnement au token ;
+- aucun filtre n'arrête tous les rugs. Teste en simulation avant de passer en réel.
+
+## Sniping au lancement, infos X et pump.fun, revente dès qu'il y a du bénéfice
+
+**Au lancement (2 à 20 s après la création, `snipeLaunch`).** Il n'y a pas encore de foule à mesurer. Le bot juge donc ce que le créateur a préparé, à partir des infos du token sur pump.fun (fichier IPFS lu à la création, plusieurs passerelles en même temps) :
+- un **compte X** renseigné (obligatoire par défaut, `snipeLaunchNeedX`), plus Telegram, site et description ;
+- le créateur garde peu de l'offre et n'a pas fait d'achats groupés dans les 2 premières secondes ;
+- au moins 2 vrais acheteurs (hors créateur), 0,3 SOL d'achats et pas de ventes ;
+- le créateur n'est pas un **lanceur en série** : 3 autres tokens ou plus en 24 h, il est refusé (2 en mode sélectif) ;
+- note de lancement d'au moins 60 (70 en mode sélectif).
+
+Si le lancement ne passe pas, le token reste suivi et peut encore être acheté par le sniping classique quand la foule arrive.
+
+**Infos X (option, clé à toi).** Vue experte → bouton **Clé X** : colle le *Bearer Token* d'une app créée sur console.x.com. La clé reste sur ton PC (`data/xapi.json`, ou la variable `X_BEARER_TOKEN`) et n'est envoyée qu'à X. Le bot compte alors, minute par minute, les posts qui citent l'adresse du token :
+- buzz qui monte : bonus à l'achat ;
+- buzz qui retombe (moins de la moitié des 5 min d'avant) alors que la position est en bénéfice : revente.
+
+L'API X est **payante à l'usage**, environ 0,005 $ par appel. Les appels sont plafonnés à 60 par heure (`xMaxPerHour`), soit 0,30 $/h au plus. Sans clé, le bot utilise seulement les infos pump.fun.
+
+**API du site pump.fun (`pumpApi`).** Elle sert pour les autres tokens du créateur et les commentaires. Elle n'est **pas officielle** : si elle change ou refuse, le bot continue sans elle, ce n'est jamais une raison de refuser un token.
+
+**Revente dès qu'il y a du bénéfice** (en plus de « tout vendu à ×2 ») :
+- **bénéfice verrouillé** : passé +25 %, la position est vendue si elle retombe à +6 %, donc frais couverts ;
+- **bénéfice encaissé** : à partir de +15 %, tout est vendu dès que l'élan se retourne, c'est-à-dire :
+  - plus aucun achat depuis 8 s ;
+  - les ventes dépassent les achats sur 20 s ;
+  - ou X en parle beaucoup moins.
+
+Dans la vue cerveau, la fiche d'un memecoin montre ses liens X, Telegram et site, les posts X, le créateur et les commentaires pump.fun. Un token jugé au lancement est marqué 🚀 dans sa fiche.
+
+Limites :
+- un compte X renseigné ne prouve rien : un escroc peut mettre le lien d'un compte connu ;
+- quelques secondes après le lancement, presque personne n'a encore posté l'adresse sur X ;
+- acheter au lancement est le moment le plus risqué : la plupart des tokens pump.fun ne décollent jamais.
 
 ## pump.fun en temps réel (achat et vente réactifs)
 
@@ -220,10 +270,10 @@ Le bot suit les memecoins pump.fun **trade par trade** (WebSocket PumpPortal), s
 
 Réglages : groupe **pump.fun en temps réel**.
 
-## Deux chasses en même temps : tokens récents et tendances
+## Deux chasses en même temps : sniping et tendances
 
 Le bot analyse en continu tous les memecoins Solana qu'il trouve, en deux familles :
-- **🍼 Récents (3 à 30 min)** : chaque création pump.fun est captée à la seconde et suivie trade par trade, mais le token n'est acheté qu'après 3 min d'historique. S'ajoutent les nouveaux pools GeckoTerminal et les profils et boosts DexScreener. Ces tokens sont suivis pendant `ageMaxMin` (30 min).
+- **🍼 Tout juste sortis (sniping)** : chaque création pump.fun est captée à la seconde. Le token entre dans l'analyse dès sa première rafale d'achats. S'ajoutent les nouveaux pools GeckoTerminal et les profils et boosts DexScreener. Ces tokens sont suivis pendant `ageMaxMin` (30 min).
 - **🔥 Tendances** : memecoins déjà établis, d'âge quelconque, qui repartent. Ils viennent des tendances Solana de GeckoTerminal (5 min, 1 h, 6 h, 24 h, en rotation toutes les 30 s, en tâche de fond) et des tokens suivis qui ont dépassé 30 min. Critères (`trendCheck`, `src/risk.js`) : volume des 5 dernières minutes au moins 1,2 fois le rythme de l'heure, acheteurs dominants, au moins 40 achats en 5 min, liquidité d'au moins 40 000 $ et au moins 3 % de la market cap (pour écarter les faux volumes), hausse saine (1 h positive, ni chute ni chandelle verticale), market cap de 100 k$ à 50 M$.
 
 Les deux familles passent ensuite par le même circuit : qualité, analyse technique, timing, anti-rug, gain/risque, classement et mode sélectif. Les sorties sont les mêmes aussi : stop, prises de profit, suiveur, sortie d'urgence en cas de rug ou de vente du créateur. Dans la vue cerveau, un anneau orange marque les tendances.
@@ -251,7 +301,7 @@ Les mêmes signaux empêchent d'acheter un token qu'on est en train de vider. S'
 
 Tes valeurs ne sont jamais écrasées : décoche le mode et elles reviennent.
 
-**Plus rapide sur pump.fun** : une rafale d'achats sur un token suivi le fait réanalyser tout de suite, sans attendre le cycle suivant. Les tokens pump.fun sont revus toutes les 1 à 1,5 s, avec une confirmation de prix en 1,2 s, puisque leur prix est suivi trade par trade.
+**Sniping plus rapide sur pump.fun** : un token qui vient de naître entre dans l'analyse dès sa première rafale d'achats, sans attendre le cycle suivant. Les tokens pump.fun sont revus toutes les 1 à 1,5 s, avec une confirmation de prix en 1,2 s, puisque leur prix est suivi trade par trade.
 
 **Est-ce que ça marche ?** (vue cerveau, sur PC) : résultat net frais compris, % de trades gagnants, gain moyen et perte moyenne, rapport gains ÷ pertes, 20 derniers trades, et un verdict honnête. Il n'y a pas de verdict avant 20 trades, et la vue compare les trades pris en mode sélectif à ceux d'avant. Le critère, c'est le **résultat net**, pas le % de gagnants : 19 petits gains et 1 grosse perte font 95 % de gagnants… et un compte perdant. Aucune stratégie ne garantit de gagner.
 

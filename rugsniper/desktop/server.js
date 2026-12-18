@@ -26,6 +26,8 @@ const { BtcWatch } = await import('../src/btcmarkets.js');
 const { computeMission } = await import('../src/mission.js');
 const { goLiveCheck } = await import('../src/golive.js');
 const { perfStats } = await import('../src/perf.js');
+const { walletPnl, aimText } = await import('../src/pnl.js');
+const { netPnl } = await import('../src/golive.js');
 const { Feeds } = await import('./feeds.js');
 const { StockEngine, STOCK_DEFAULTS, STOCK_FIELDS } = await import('../src/stocks/engine.js');
 const { DSWatch, DS_DEFAULTS, DS_FIELDS } = await import('../src/dstruct/watch.js');
@@ -158,6 +160,9 @@ function equity() {
   return Math.round((cash + pos) * 1e5) / 1e5;
 }
 setInterval(sample, 10000);
+// Wallet en direct : un point par seconde sur les 15 dernières minutes (graphique « Direct » du tableau de bord Sniper)
+const equityLive = [];
+setInterval(() => { equityLive.push([Date.now(), equity()]); if (equityLive.length > 900) equityLive.shift(); }, 1000);
 setInterval(() => feeds.updateNarratives(engine.radar.map(r => r.pair)), 30000);
 setInterval(() => { if (settings.mode === 'live') engine.refreshBalance(); }, 30000);
 
@@ -199,10 +204,13 @@ function snapshot() {
     monitoring: engine.monitoring,
     balance: settings.mode === 'live' ? engine.balance : engine.state.paper.sol,
     dayPnl: engine.state.dayPnl || 0,
-    equity: series.equity.slice(-720),
+    equity: series.equity.slice(-2000),
+    equityLive,
+    equityNow: equity(),
+    pnl: walletPnl({ trades: engine.state.trades.filter(t => t.mode === settings.mode), positions: engine.positions, equity: equity(), s: settings }),
     sol: series.sol.slice(-360),
-    positions: engine.positions.map(p => ({ id: p.id, sym: p.sym, name: p.name, mint: p.mint, url: p.url, chain: p.chain, pairAddress: p.pairAddress, solIn: p.solIn, solOut: p.solOut, valueSol: p.valueSol, pnlPct: p.pnlPct, openedAt: p.openedAt, tp1Done: p.tp1Done, xDone: p.xDone || 0, theme: p.theme, priceSrc: p.priceSrc, hunt: p.hunt || 'new', social: engine.social?.snap(p.mint) || null })),
-    trades: engine.state.trades.filter(t => t.mode === settings.mode).slice(0, 60).map(t => ({ sym: t.sym, pnlSol: t.pnlSol, x: t.solOut / t.solIn, openedAt: t.openedAt, closedAt: t.closedAt, reason: t.closeReason, url: t.url, theme: t.theme })),
+    positions: engine.positions.map(p => ({ id: p.id, sym: p.sym, name: p.name, mint: p.mint, url: p.url, chain: p.chain, pairAddress: p.pairAddress, solIn: p.solIn, solOut: p.solOut, valueSol: p.valueSol, pnlPct: p.pnlPct, openedAt: p.openedAt, tp1Done: p.tp1Done, xDone: p.xDone || 0, aim: aimText(p, settings), snipe: !!p.plan?.snipe, theme: p.theme, priceSrc: p.priceSrc, hunt: p.hunt || 'new', social: engine.social?.snap(p.mint) || null })),
+    trades: engine.state.trades.filter(t => t.mode === settings.mode).slice(0, 60).map(t => ({ sym: t.sym, pnlSol: t.pnlSol, net: netPnl(t, settings), x: t.solOut / t.solIn, openedAt: t.openedAt, closedAt: t.closedAt, reason: t.closeReason, url: t.url, theme: t.theme })),
     radar: engine.radar.slice(0, 160).map(r => ({
       mint: r.mint, sym: r.pair.baseToken.symbol, name: r.pair.baseToken.name, score: r.score, stage: r.stage, theme: r.theme,
       liq: r.pair.liquidity?.usd || 0, mcap: r.pair.marketCap || r.pair.fdv || 0, vol5: r.pair.volume?.m5 || 0, ch5: r.pair.priceChange?.m5 ?? null,
@@ -385,9 +393,11 @@ const server = http.createServer(async (req, res) => {
     }
     return;
   }
-  // « / » : vue cerveau (simple) ; « /expert » : tableau de bord complet.
-  const page = { '/': 'cerveau.html', '/expert': 'index.html' }[url.pathname];
-  const file = join(HERE, 'public', page || url.pathname.replace(/\.\.+/g, ''));
+  // « / » : tableau de bord Sniper (wallet et PnL en direct) ; « /cerveau » : vue cerveau ; « /expert » : tableau de bord complet.
+  const page = { '/': 'sniper.html', '/sniper': 'sniper.html', '/cerveau': 'cerveau.html', '/expert': 'index.html' }[url.pathname];
+  // Modules partagés avec l'app mobile (affichage seulement) : /src/*.js en lecture
+  const shared = /^\/src\/[a-z0-9]+\.js$/i.test(url.pathname) ? join(HERE, '..', url.pathname) : null;
+  const file = shared || join(HERE, 'public', page || url.pathname.replace(/\.\.+/g, ''));
   try {
     const buf = readFileSync(file);
     res.writeHead(200, { 'content-type': MIME[extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' }).end(buf);

@@ -26,7 +26,13 @@ test('serveur PC : tableau de bord, état, actions protégées', { timeout: 3000
     });
     const page = await req('/');
     assert.equal(page.status, 200);
-    assert.match(page.body, /le cerveau du bot/);                 // vue simple par défaut
+    assert.match(page.body, /sniper\.js/);                         // tableau de bord Sniper par défaut
+    assert.match((await req('/cerveau')).body, /le cerveau du bot/);
+    const mod = await req('/src/sniperview.js');                     // module partagé avec l'app mobile
+    assert.equal(mod.status, 200); assert.match(mod.body, /mountSniper/);
+    assert.equal((await req('/src/series.js')).status, 200);
+    assert.equal((await req('/src/../data/wallet.json')).status, 404);
+    assert.equal((await req('/src/x/../../desktop/server.js')).status, 404);
     assert.equal((await req('/cerveau.js')).status, 200);
     const expert = await req('/expert');
     assert.match(expert.body, /RÉSEAU NEURONAL/);                  // tableau de bord complet
@@ -38,6 +44,7 @@ test('serveur PC : tableau de bord, état, actions protégées', { timeout: 3000
     assert.equal(st.running, false);
     assert.ok(st.fields.length > 3 && st.themes.length >= 10);
     assert.equal(st.wallet.exists, false);
+    assert.equal(st.pnl.total, 0); assert.ok(Array.isArray(st.equityLive)); assert.ok(st.equityNow > 0);   // wallet et PnL en direct
 
     // Autre site / autre hôte : refusé
     assert.equal((await req('/api/state', { headers: { host: 'evil.example' } })).status, 403);

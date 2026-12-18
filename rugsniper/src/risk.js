@@ -43,7 +43,7 @@ export function marketCheck(pair, s, now = Date.now()) {
   if (ch5 > 100) score -= 10;
   const liqRatio = isPumpCurve(pair) ? 0.15 : (liq || 0) / Math.max(1, mcap);
   score += clamp(liqRatio * 50, 0, 10);                     // liquidité vs mcap
-  score += ageMin <= 5 ? 10 : ageMin <= 15 ? 6 : ageMin <= 30 ? 2 : 0; // plus c'est frais, mieux c'est
+  score += ageMin <= 5 ? 10 : ageMin <= 15 ? 6 : ageMin <= 30 ? 2 : 0; // sniper : plus c'est frais, mieux c'est
   score += socials ? clamp(socials * 3, 0, 10) : 0;
 
   return { pass: fails.length === 0, score: Math.round(clamp(score, 0, 100)), reasons, fails, ageMin, mcap, liq, ratio };
@@ -162,6 +162,19 @@ export function ladderCum(L, i) {
 }
 const xFmt = m => 'x' + (Math.round(m * 100) / 100).toString().replace('.', ',');
 
+/** Palier atteint ? → { pct, reason, xStep } (null sinon). mult = prix / prix d'entrée. */
+export function ladderStep(pos, mult, XL) {
+  if (!XL.length) return null;
+  const xDone = pos.xDone || 0;
+  let j = -1;
+  for (let i = xDone; i < XL.length; i++) if (mult >= XL[i]) j = i;
+  if (j < 0) return null;
+  const before = xDone ? ladderCum(XL, xDone - 1) : 0, after = ladderCum(XL, j);
+  const pct = after >= 1 ? 100 : Math.round(((after - before) / (1 - before)) * 100);
+  const what = pct >= 100 ? 'tout vendu' : `${pct} % vendus${xDone === 0 ? ', ta mise est récupérée' : ''}, le reste vise ${xFmt(XL[j + 1])}`;
+  return { pct, reason: `${xFmt(XL[j])} atteint (${xFmt(mult)}, +${((mult - 1) * 100).toFixed(0)}%) : ${what}`, profit: true, xStep: j + 1 };
+}
+
 export function exitDecision(pos, pair, price, s, now = Date.now()) {
   const pnl = (price / pos.entryPrice - 1) * 100;
   const fromPeak = (1 - price / pos.peakPrice) * 100;
@@ -186,6 +199,9 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
     if ((L.netOut30 ?? 0) >= out) return { pct: 100, reason: `ANTI-RUG : ${L.netOut30}% de la réserve sortie en 30 s`, urgent: true };
   }
 
+  // 1 ter. Snipe : tout vendre dès que la mise est multipliée (×2 par défaut), sauf exceptions (voir snipeExit)
+  if (pos.plan?.snipe) return snipeExit(pos, L, { pnl, fromPeak, peakPnl, heldMin: (now - pos.openedAt) / 60000 }, s);
+
   // Plan décidé par le bot à l'entrée (sinon : seuils fixes des Réglages).
   const x = s.autoPrice !== false && pos.plan ? pos.plan : null;
   const stopLoss = x ? x.stopPct : s.stopLossPct;
@@ -202,17 +218,8 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
   if ((x || XL.length) && pos.tp1Done && pnl <= 0) return { pct: 100, reason: `stop remonté à l'entrée (${pnl.toFixed(1)}%)` };
   if (pnl <= -stopLoss) return { pct: 100, reason: `stop loss ${pnl.toFixed(1)}%` };
   // 2 ter. Paliers en multiplicateur (x2, x3, x10…) : vente automatique à chaque palier, tout est vendu au dernier.
-  if (XL.length) {
-    const mult = price / pos.entryPrice;
-    let j = -1;
-    for (let i = xDone; i < XL.length; i++) if (mult >= XL[i]) j = i;
-    if (j >= 0) {
-      const before = xDone ? ladderCum(XL, xDone - 1) : 0, after = ladderCum(XL, j);
-      const pct = after >= 1 ? 100 : Math.round(((after - before) / (1 - before)) * 100);
-      const what = pct >= 100 ? 'tout vendu' : `${pct} % vendus${xDone === 0 ? ', ta mise est récupérée' : ''}, le reste vise ${xFmt(XL[j + 1])}`;
-      return { pct, reason: `${xFmt(XL[j])} atteint (${xFmt(mult)}, +${pnl.toFixed(0)}%) : ${what}`, profit: true, xStep: j + 1 };
-    }
-  }
+  const step = ladderStep(pos, price / pos.entryPrice, XL);
+  if (step) return step;
   // 2 bis. Boucle de profit : dès que le trade est assez en bénéfice, tout est vendu et le bot repart chercher le suivant.
   //        Seuil = quickProfitPct, mais au moins 1,2 × le stop du trade (on vise toujours à gagner plus qu'on ne risque).
   const qp = Number(s.quickProfitPct) || 0;
@@ -227,10 +234,6 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
   // 5. Le bot juge que l'élan est retombé alors que la position est gagnante
   if (x && !xDone && pnl >= 5 && sells >= 12 && sells > buys * 1.3)
     return { pct: 100, reason: `élan retombé ${sells}V/${buys}A (pnl ${pnl.toFixed(1)}%)` };
-  // 5 bis. Bénéfice encaissé quand X en parle beaucoup moins (posts qui citent le token, si une clé X est fournie)
-  const X = L?.social?.x;
-  if (x && s.xOn !== false && pnl >= (Number(s.xExitMinPct) || 10) && X?.n5 != null && X.prev5 >= 3 && X.n5 < X.prev5 * 0.5)
-    return { pct: 100, reason: `bénéfice encaissé +${pnl.toFixed(1)}% : X en parle moins (${X.n5} posts en 5 min contre ${X.prev5})` };
   // 6. Position qui ne va nulle part : on libère la place pour une meilleure occasion
   const holdLimit0 = x ? x.maxHoldMin : s.maxHoldMin;
   if (x && heldMin >= Math.max(6, holdLimit0 * 0.5) && Math.abs(pnl) <= 4 && peakPnl < 10)
@@ -239,6 +242,64 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
   const strong = x && pnl > 10 && fromPeak < 8 && buys > sells;
   const holdLimit = (x ? x.maxHoldMin : s.maxHoldMin) * (strong ? 1.6 : 1) * (xDone ? 3 : 1);   // après un palier : le reste a le temps de viser x10
   if (heldMin >= holdLimit) return { pct: 100, reason: `durée max (${pnl.toFixed(1)}%)` };
+  return null;
+}
+
+/**
+ * Sortie d'un snipe. Règle : TOUT vendre dès que la mise est multipliée (snipeTargetX, ×2 par défaut).
+ * Exceptions :
+ *  - danger → vendre AVANT la cible : stop, plus personne n'achète, durée max (les alarmes de rug passent avant, plus haut) ;
+ *  - gain qui fond → vendre avant la cible : la position a dépassé +trailAct % puis perd trail % depuis son plus haut ;
+ *  - bénéfice → le garder : passé +lockAct %, revendu s'il retombe à +lock % ; en bénéfice (≥ minProfit %), revendu dès que
+ *    l'élan se retourne sur pump.fun (plus d'achat, ventes > achats sur 20 s) ou que les posts X qui citent le token chutent ;
+ *  - ça monte encore fort au moment de la cible → vendre (100 − moonbag) % et garder un petit reste,
+ *    revendu au premier recul de moonTrail %, à moonMaxX ou si plus personne n'achète.
+ */
+export function snipeExit(pos, L, { pnl, fromPeak, peakPnl, heldMin }, s) {
+  const P = pos.plan, S = L?.snipe;
+  const x = Number(P.targetX) || 2;
+  const dead = Number(s.snipeDeadSec) || 20;
+  const noBuyers = S && S.lastBuySec >= dead;
+  const XL = ladderOf(s);
+  const step = ladderStep(pos, 1 + pnl / 100, XL);   // paliers x2 / x3 / x10 (réglage sellAtX)
+  if (step) return step;
+  if (XL.length && pos.xDone) {                       // reste après un palier : stop à l'entrée, stop suiveur large
+    if (pnl <= 0) return { pct: 100, reason: `reste vendu au prix d'entrée (${pnl.toFixed(1)}%)` };
+    if (fromPeak >= 35) return { pct: 100, reason: `reste vendu : −${fromPeak.toFixed(1)}% du plus haut (+${pnl.toFixed(0)}%)` };
+    if (noBuyers && pnl < (XL[pos.xDone] - 1) * 50) return { pct: 100, reason: `reste vendu : plus d'acheteurs depuis ${S.lastBuySec} s (+${pnl.toFixed(0)}%)` };
+    if (heldMin >= P.maxHoldMin * 3) return { pct: 100, reason: `reste vendu : durée max (+${pnl.toFixed(0)}%)` };
+    return null;
+  }
+  if (pos.tp1Done) {                                   // le petit reste gardé après la cible
+    if (fromPeak >= P.moonTrailPct) return { pct: 100, reason: `reste vendu : −${fromPeak.toFixed(1)}% du plus haut (+${pnl.toFixed(0)}%)` };
+    if (pnl >= (P.moonMaxX - 1) * 100) return { pct: 100, reason: `reste vendu à ×${(1 + pnl / 100).toFixed(1)}` };
+    if (noBuyers) return { pct: 100, reason: `reste vendu : plus d'acheteurs depuis ${S.lastBuySec} s` };
+    if (pnl <= 0) return { pct: 100, reason: `reste vendu au prix d'entrée (${pnl.toFixed(1)}%)` };
+    if (heldMin >= P.maxHoldMin * 2) return { pct: 100, reason: `reste vendu : durée max (+${pnl.toFixed(0)}%)` };
+    return null;
+  }
+  if (!XL.length && pnl >= P.tp2Pct) {
+    const strong = S && S.accel >= 1.5 && S.sellPct < 30 && S.lastBuySec <= 3;
+    const keep = Math.max(0, Math.min(50, Number(P.moonbagPct) || 0));
+    if (strong && keep > 0) return { pct: 100 - keep, reason: `×${x} atteint (+${pnl.toFixed(0)}%) : ${100 - keep}% vendus, ${keep}% gardés car ça monte encore`, tp1: true };
+    return { pct: 100, reason: `×${(1 + pnl / 100).toFixed(2)} atteint : tout vendu (+${pnl.toFixed(0)}%)` };
+  }
+  if (pnl <= -P.stopPct) return { pct: 100, reason: `stop ${pnl.toFixed(1)}%` };
+  const sgn = v => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
+  // Bénéfice verrouillé : passé +lockAct %, la position ne doit plus repasser sous +lock % (frais couverts)
+  if (P.lockActPct > 0 && peakPnl >= P.lockActPct && pnl <= (P.lockPct ?? 6)) return { pct: 100, reason: `bénéfice verrouillé : vendu à ${sgn(pnl)} (plus haut +${peakPnl.toFixed(0)}%)` };
+  // Bénéfice encaissé dès que l'élan se retourne (pump.fun en direct) ou que X en parle beaucoup moins
+  const minP = P.minProfitPct ?? Infinity;
+  if (pnl >= minP && S) {
+    if (S.lastBuySec >= (P.fadeSec || 8)) return { pct: 100, reason: `bénéfice encaissé ${sgn(pnl)} : plus d'achat depuis ${S.lastBuySec} s` };
+    if ((S.sellPct20 ?? 0) >= 100) return { pct: 100, reason: `bénéfice encaissé ${sgn(pnl)} : les ventes dépassent les achats (${S.sellPct20}% en 20 s)` };
+  }
+  const X = L?.social?.x;
+  if (pnl >= minP && P.xExit !== false && X?.n5 != null && X.prev5 >= 3 && X.n5 < X.prev5 * 0.5)
+    return { pct: 100, reason: `bénéfice encaissé ${sgn(pnl)} : X en parle moins (${X.n5} posts en 5 min contre ${X.prev5})` };
+  if (peakPnl >= P.trailActPct && fromPeak >= P.trailPct) return { pct: 100, reason: `gains protégés : −${fromPeak.toFixed(1)}% depuis +${peakPnl.toFixed(0)}% (pnl ${pnl >= 0 ? '+' : ''}${pnl.toFixed(1)}%)` };
+  if (noBuyers) return { pct: 100, reason: `plus d'acheteurs depuis ${S.lastBuySec} s (${pnl >= 0 ? '+' : ''}${pnl.toFixed(1)}%)` };
+  if (heldMin >= P.maxHoldMin) return { pct: 100, reason: `durée max ${P.maxHoldMin} min (${pnl >= 0 ? '+' : ''}${pnl.toFixed(1)}%)` };
   return null;
 }
 

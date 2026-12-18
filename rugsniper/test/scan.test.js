@@ -10,7 +10,7 @@ const mkPair = (addr, chain, i) => ({
   chainId: chain, dexId: chain === 'solana' ? 'pumpswap' : 'uniswap', pairAddress: 'PA_' + addr,
   baseToken: { address: addr, symbol: 'TK' + i, name: 'Tk' + i },
   quoteToken: chain === 'solana' ? { address: SOL, symbol: 'SOL' } : { address: '0xweth', symbol: 'WETH' },
-  priceNative: '0.000001', priceUsd: '0.00015', pairCreatedAt: Date.now() - 5 * 60000, marketCap: 30_000,
+  priceNative: '0.000001', priceUsd: '0.00015', pairCreatedAt: Date.now() - 3 * 60000, marketCap: 30_000,
   liquidity: { usd: 20_000 }, volume: { m5: 12_000 }, txns: { m5: { buys: 80, sells: 40 } },
   priceChange: { m5: 25, h1: 25 }, info: { socials: [{ type: 'twitter' }] },
 });
@@ -33,7 +33,7 @@ globalThis.fetch = async url => {
 const { Engine } = await import('../src/engine.js');
 const CFG = await import('../src/config.js');
 // ces tests vérifient l'analyse multi-chaînes : toutes les chaînes activées (par défaut, seulement Solana)
-const DEFAULTS = { ...CFG.DEFAULTS, riskLimits: true, ...Object.fromEntries(CFG.CHAINS.map(c => [`chain_${c.id}`, true])) };
+const DEFAULTS = { ...CFG.DEFAULTS, snipeOnly: false, riskLimits: true, ...Object.fromEntries(CFG.CHAINS.map(c => [`chain_${c.id}`, true])) };
 
 test('scan complet : plusieurs blockchains en même temps, plafond par chaîne, mises différentes', async () => {
   store.clear();

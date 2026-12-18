@@ -75,3 +75,19 @@ test('moteur : vente au palier x2 → moitié vendue, position gardée, stop rem
   assert.equal(pos.open, false);
   e.dispose();
 });
+
+test('snipe : paliers x2 / x3 / x10 aussi, le reste protégé', async () => {
+  const { snipePlan } = await import('../src/snipe.js');
+  const live = { curvePct: 30, bigSell30: 0, netOut30: 0, snipe: { accel: 1, sellPct: 20, lastBuySec: 2 } };
+  const P = { live, liquidity: {}, txns: { m5: { buys: 50, sells: 10 } } };
+  const p = { entryPrice: 1, peakPrice: 1, openedAt: Date.now(), plan: snipePlan(DEFAULTS), xDone: 0 };
+  const go = price => { p.peakPrice = Math.max(p.peakPrice, price); return exitDecision(p, P, price, DEFAULTS); };
+  const d = go(2.02);
+  assert.equal(d.pct, 50); assert.equal(d.xStep, 1);
+  p.xDone = 1; p.tp1Done = true;
+  assert.equal(go(2.6), null, 'le reste vise x3');
+  assert.equal(go(3.05).xStep, 2);
+  p.xDone = 2;
+  assert.equal(go(5), null);
+  assert.match(go(3.1).reason, /reste vendu.*plus haut/);
+});

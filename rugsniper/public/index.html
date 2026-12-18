@@ -24,7 +24,10 @@
 
   <main>
     <!-- CERVEAU : chaque memecoin analysé est un neurone -->
-    <section id="tab-brain" class="tab active"></section>
+    <!-- SNIPER : wallet et PnL en direct (onglet par défaut) -->
+    <section id="tab-sniper" class="tab active"></section>
+
+    <section id="tab-brain" class="tab"></section>
 
     <!-- BOT -->
     <section id="tab-bot" class="tab">
@@ -114,8 +117,9 @@
   </main>
 
   <nav>
-    <button data-tab="brain" class="active">🧠<span>Cerveau</span></button>
-    <button data-tab="bot">🎯<span>Bot</span></button>
+    <button data-tab="sniper" class="active">🎯<span>Sniper</span></button>
+    <button data-tab="brain">🧠<span>Cerveau</span></button>
+    <button data-tab="bot">🤖<span>Bot</span></button>
     <button data-tab="market">📈<span>Marché</span></button>
     <button data-tab="journal">📒<span>Journal</span></button>
     <button data-tab="wallet">👛<span>Wallet</span></button>

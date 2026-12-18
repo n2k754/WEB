@@ -1,4 +1,4 @@
-// Infos X et pump.fun (achat et revente), et plus de sniping : un token de quelques secondes n'est jamais acheté.
+// Sniping au lancement sur les infos X et pump.fun, et revente dès que le bénéfice est menacé.
 // pump.fun, IPFS et X sont simulés (aucun appel réseau réel).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,8 +30,9 @@ globalThis.fetch = async (url, o = {}) => {
 const { PumpFeed } = await import('../src/pumpfeed.js');
 const { Engine } = await import('../src/engine.js');
 const { DEFAULTS } = await import('../src/config.js');
+const { launchCheck, snipePlan, inLaunchWindow } = await import('../src/snipe.js');
 const { exitDecision } = await import('../src/risk.js');
-const { Socials, ipfsCid, xLink, socialAdjust } = await import('../src/socials.js');
+const { Socials, ipfsCid, xLink } = await import('../src/socials.js');
 
 const TOTAL = 1_073_000_000;
 let n = 0;
@@ -43,6 +44,7 @@ const launch = (feed, t0, { dev = 'DevL' + n, devTokens = 30_000_000, buyers = 3
   for (let i = 0; i < buyers; i++) trade(t0 + 2_500 + i * 400, 'buy', `L${n}B${i}`, 0.2);
   return { mint, dev, trade };
 };
+const withSoc = (pair, social) => ({ ...pair, live: { ...pair.live, social } });
 const okMeta = (x = {}) => ({ meta: { state: 'ok', twitter: META.twitter, telegram: META.telegram, website: null, description: META.description, ...x }, creator: { state: 'ok', coins24h: 0, total: 2, graduated: 1 }, x: null, replies: null });
 
 test('infos pump.fun : passerelles IPFS en parallèle, liens X/Telegram, créateur en série, posts X', async () => {
@@ -76,49 +78,81 @@ test('infos pump.fun : passerelles IPFS en parallèle, liens X/Telegram, créate
   assert.equal(none.status.x, 'pas de clé');
 });
 
-test('infos pump.fun dans la décision : créateur en série refusé, bonus pour X / Telegram / buzz, neutre sans infos', () => {
-  const m = () => ({ pass: true, score: 70, reasons: [], fails: [] });
-  let r = socialAdjust(m(), okMeta(), DEFAULTS);
-  assert.equal(r.pass, true);
-  assert.ok(r.score > 70 && r.score <= 80, `bonus ${r.score}`);
-  assert.ok(r.reasons.some(x => /pump\.fun : X \+ Telegram/.test(x)));
-  r = socialAdjust(m(), { ...okMeta(), creator: { state: 'ok', coins24h: 5, graduated: 0 } }, DEFAULTS);
-  assert.equal(r.pass, false);
-  assert.match(r.fails[0], /créateur en série : 5/);
-  r = socialAdjust(m(), { ...okMeta(), x: { n5: 6, prev5: 2, n15: 9 } }, DEFAULTS);
-  assert.ok(r.reasons.some(x => /X : 6 posts/.test(x)));
-  r = socialAdjust(m(), { meta: { state: 'err' }, creator: { state: 'err' }, x: null, replies: null }, DEFAULTS);
-  assert.deepEqual([r.pass, r.score], [true, 70], 'API injoignable : ni refus ni bonus');
+test('sniping au lancement : achat décidé sur les infos du créateur et de pump.fun, pièges refusés', () => {
+  const feed = new PumpFeed({});
+  const t0 = Date.now() - 4_000;
+  const k = launch(feed, t0);
+  const pair = feed.pairOf(k.mint, 150);
+  assert.equal(inLaunchWindow(pair, DEFAULTS), true);
+  let m = launchCheck(withSoc(pair, okMeta()), DEFAULTS);
+  assert.equal(m.pass, true, m.fails.join(' ; '));
+  assert.equal(m.kind, 'launch');
+  assert.ok(m.score >= 60, `note ${m.score}`);
+  // pas de compte X → refusé (réglable)
+  m = launchCheck(withSoc(pair, okMeta({ twitter: null })), DEFAULTS);
+  assert.ok(m.fails.includes('aucun compte X sur pump.fun'));
+  assert.equal(launchCheck(withSoc(pair, okMeta({ twitter: null })), { ...DEFAULTS, snipeLaunchNeedX: false }).fails.includes('aucun compte X sur pump.fun'), false);
+  // infos pas encore lues → on attend
+  assert.ok(launchCheck(withSoc(pair, { meta: { state: 'pending' } }), DEFAULTS).fails.some(f => /en cours de lecture/.test(f)));
+  // créateur en série (API pump.fun)
+  assert.ok(launchCheck(withSoc(pair, { ...okMeta(), creator: { state: 'ok', coins24h: 6, graduated: 0 } }), DEFAULTS).fails.some(f => /créateur en série : 6/.test(f)));
+  // API pump.fun injoignable : neutre (pas de refus)
+  assert.equal(launchCheck(withSoc(pair, { ...okMeta(), creator: { state: 'err' } }), DEFAULTS).pass, true);
+  // le créateur garde 20 % de l'offre
+  const big = launch(feed, t0, { devTokens: 200_000_000 });
+  assert.ok(launchCheck(withSoc(feed.pairOf(big.mint, 150), okMeta()), DEFAULTS).fails.some(f => /créateur détient 20/.test(f)));
+  // bundle : 5 portefeuilles dans la seconde qui suit la création
+  const b = launch(feed, t0);
+  for (let i = 0; i < 5; i++) b.trade(t0 + 200 + i * 100, 'buy', 'Bdl' + i, 1);
+  assert.ok(launchCheck(withSoc(feed.pairOf(b.mint, 150), okMeta()), DEFAULTS).fails.some(f => /achats groupés/.test(f)));
+  // aucun acheteur réel
+  const lone = launch(feed, t0, { buyers: 0 });
+  assert.ok(launchCheck(withSoc(feed.pairOf(lone.mint, 150), okMeta()), DEFAULTS).fails.some(f => /acheteur\(s\) au lancement/.test(f)));
 });
 
-test('plus de sniping : un token de 45 s très actif n’est pas acheté (3 min d’historique minimum)', async () => {
+test('moteur : token acheté dès son lancement grâce à ses infos pump.fun (sans attendre la foule)', async () => {
   store.clear();
+  creatorCoins = [];
   const feed = new PumpFeed({});
   feed.status.state = 'connecté';
-  const e = new Engine({ settings: { ...DEFAULTS, mode: 'paper', useGecko: false, useTA: false, discoverSec: 3600, confirmScans: 0 }, hooks: { pump: feed, extraTokens: () => feed.extraTokens() } });
-  assert.equal(e.s.ageMinMin, 3);
+  const e = new Engine({ settings: { ...DEFAULTS, mode: 'paper', useGecko: false, useTA: false, discoverSec: 3600 }, hooks: { pump: feed, extraTokens: () => feed.extraTokens() } });
   e.solLast = 150;
   e.lastDiscover = Date.now();
   e.running = true;
   try {
-    const t0 = Date.now() - 45_000;
-    const k = launch(feed, t0, { buyers: 0 });
-    for (let i = 0; i < 40; i++) k.trade(t0 + 5_000 + i * 900, 'buy', 'W' + i, 0.5);
+    const k = launch(feed, Date.now() - 4_000);
+    assert.ok(e.watch.has(k.mint), 'suivi dès sa création');
+    assert.ok(await until(() => e.social.meta.get(k.mint)?.state === 'ok' && e.social.creators.get(k.dev)?.state === 'ok'), 'infos pump.fun lues');
+    const S = feed.pairOf(k.mint, 150).live.snipe;
+    assert.ok(S.buyers60 < DEFAULTS.snipeMinBuyers, 'pas encore assez de foule pour le sniping classique');
     await e.scan();
-    await new Promise(r => setTimeout(r, 100));
-    assert.equal(e.positions.length, 0);
-    const r = e.radar.find(x => x.mint === k.mint);
-    assert.ok(r?.fails.some(f => /^âge/.test(f)), JSON.stringify(r?.fails));
+    assert.ok(await until(() => e.positions.some(p => p.mint === k.mint)), `acheté : ${JSON.stringify(e.radar.find(r => r.mint === k.mint)?.fails)}`);
+    const pos = e.positions.find(p => p.mint === k.mint);
+    assert.equal(pos.hunt, 'launch');
+    assert.equal(pos.plan.snipe, true);
+    const d = e.decisions.find(x => x.mint === k.mint);
+    assert.match(d?.checks.find(c => c.k === 'X / pump.fun')?.txt || '', /compte X \+ Telegram \+ site/);
   } finally { e.running = false; e.dispose(); }
 });
 
-test('revente : bénéfice encaissé quand X parle beaucoup moins du token (et jamais à perte pour ça)', () => {
-  const plan = { ok: true, stopPct: 15, tp1Pct: 40, tp2Pct: 120, trailActPct: 30, trailPct: 15, maxHoldMin: 60, maxChasePct: 10 };
-  const pos = () => ({ entryPrice: 1, peakPrice: 1, openedAt: Date.now(), plan, tp1Done: false });
-  const L = social => ({ curvePct: 30, bigSell30: 0, netOut30: 0, social });
-  const ex = (p, price, live) => { p.peakPrice = Math.max(p.peakPrice, price); return exitDecision(p, { live, liquidity: {}, txns: { m5: { buys: 50, sells: 10 } } }, price, DEFAULTS); };
-  assert.match(ex(pos(), 1.15, L({ x: { n5: 2, prev5: 12, n15: 20 } }))?.reason || '', /X en parle moins/);
-  assert.equal(ex(pos(), 1.15, L({ x: { n5: 10, prev5: 12, n15: 30 } })), null, 'buzz stable : on garde');
-  assert.equal(ex(pos(), 0.95, L({ x: { n5: 0, prev5: 12, n15: 12 } })), null, 'en perte : le buzz seul ne fait pas vendre');
-  assert.equal(exitDecision(pos(), { live: L({ x: { n5: 2, prev5: 12 } }), liquidity: {}, txns: { m5: { buys: 50, sells: 10 } } }, 1.15, { ...DEFAULTS, xOn: false }), null, 'X désactivé');
+test('revente : bénéfice verrouillé, encaissé quand l’élan retombe sur pump.fun ou sur X', () => {
+  const plan = snipePlan(DEFAULTS);
+  const pos = (extra = {}) => ({ entryPrice: 1, peakPrice: 1, openedAt: Date.now(), plan, ...extra });
+  const L = (snipe = {}, social = null) => ({ curvePct: 30, bigSell30: 0, netOut30: 0, snipe: { accel: 1, sellPct: 20, sellPct20: 20, lastBuySec: 2, ...snipe }, social });
+  const ex = (p, price, live = L()) => { p.peakPrice = Math.max(p.peakPrice, price); return exitDecision(p, { live, liquidity: {}, txns: { m5: { buys: 50, sells: 10 } } }, price, { ...DEFAULTS, sellAtX: '' }); };
+  // monté à +30 %, retombé à +5 % : vendu avant de repasser en perte
+  const a = pos(); assert.equal(ex(a, 1.3), null);
+  assert.match(ex(a, 1.05).reason, /bénéfice verrouillé/);
+  // +20 % et plus aucun achat depuis 9 s : bénéfice encaissé
+  assert.match(ex(pos(), 1.2, L({ lastBuySec: 9 })).reason, /bénéfice encaissé \+20\.0% : plus d'achat/);
+  // +20 % et les ventes dépassent les achats sur 20 s
+  assert.match(ex(pos(), 1.2, L({ sellPct20: 140 })).reason, /les ventes dépassent les achats/);
+  // +20 % et X en parle beaucoup moins
+  assert.match(ex(pos(), 1.2, L({}, { x: { n5: 2, prev5: 12, n15: 20 } })).reason, /X en parle moins/);
+  // pas encore assez de bénéfice : on garde (le stop et les autres exceptions restent)
+  assert.equal(ex(pos(), 1.08, L({ lastBuySec: 9 })), null);
+  // en perte, le buzz X qui retombe ne fait pas vendre (seuls stop / plus d'acheteurs / rug)
+  assert.equal(ex(pos(), 0.95, L({}, { x: { n5: 0, prev5: 12, n15: 12 } })), null);
+  // ×2 : tout vendu, comme avant
+  assert.match(ex(pos(), 2.01).reason, /tout vendu/);
 });

@@ -13,7 +13,11 @@ import { chainLabel } from './config.js';
 import { PumpFeed } from './pumpfeed.js';
 import { BtcWatch } from './btcmarkets.js';
 import { minStakeSol } from './costs.js';
-import { goLiveCheck } from './golive.js';
+import { goLiveCheck, netPnl } from './golive.js';
+import { mountSniper } from './sniperview.js';
+import { walletPnl } from './pnl.js';
+import { perfStats } from './perf.js';
+import { ladderOf } from './risk.js';
 import { mountBrain, aimText } from './brainview.js';
 
 const $ = s => document.querySelector(s);
@@ -141,6 +145,7 @@ function render() {
 
   renderStrip($('#strip'), logs, logFilter);
   if (brainOn()) brain.render();
+  if (sniperOn()) sniper.render();
   renderRadar();
   renderJournal();
   renderLive();
@@ -536,6 +541,37 @@ const brain = mountBrain($('#tab-brain'), () => ({
   },
 });
 const brainOn = () => $('#tab-brain').classList.contains('active');
+
+// Tableau de bord Sniper (onglet par défaut) : wallet et PnL en direct, positions, lancements pump.fun, historique.
+const sniper = mountSniper($('#tab-sniper'), () => {
+  if (!engine) return null;
+  const mode = settings.mode, eq = engine.equityNow();
+  const trades = engine.state.trades.filter(t => t.mode === mode);
+  return {
+    running: engine.running, mode, equity: eq, solUsd: engine.solLast || null,
+    cash: mode === 'live' ? engine.balance : engine.state.paper.sol,
+    pnl: walletPnl({ trades, positions: engine.positions, equity: eq, s: settings }),
+    hist: (engine.state.equity[mode] || []).map(e => [e.t, e.v]),
+    positions: engine.positions.map(p => ({ ...p, aim: aimText(p, settings), snipe: !!p.plan?.snipe })),
+    trades: trades.slice(0, 60).map(t => ({ ...t, net: netPnl(t, settings), x: t.solIn ? t.solOut / t.solIn : null, reason: t.closeReason })),
+    feed: engine.radar.slice(0, 60).map(r => ({ sym: r.pair.baseToken.symbol, kind: r.kind, stage: r.stage, fails: r.fails, reasons: r.reasons, t: r.t, url: r.pair.url })),
+    logs, settings, perf: perfStats(trades, settings).all,
+    slots: engine.maxSlots(), maxStake: eq > 0 ? eq * (Number(settings.maxTradePct) || 10) / 100 : null, ladder: ladderOf(settings), watching: engine.watch.size,
+  };
+}, {
+  toggle: () => toggleBot(),
+  sell: async id => {
+    const p = engine.positions.find(x => x.id === id);
+    if (!p || !(await confirmDlg(`Vendre ${p.sym} ?`, 'Vendre toute la position maintenant, au prix du marché.'))) return;
+    engine.exit(p, { pct: 100, reason: 'vente manuelle', urgent: true }, p.lastPrice).catch(e => toast(e.message)).finally(render);
+  },
+  sellAll: async () => { if (await confirmDlg('Tout vendre ?', 'Vendre immédiatement toutes les positions ouvertes.')) engine.panicSellAll(); },
+  save: async values => {
+    if (engine.running) throw new Error('Arrête le bot avant de modifier les réglages');
+    Object.assign(settings, values); saveSettings(settings); buildEngine();
+  },
+}, { compact: true });
+const sniperOn = () => $('#tab-sniper').classList.contains('active');
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && brainOn()) brain.show(); });
 
 function switchTab(name) {
@@ -543,6 +579,7 @@ function switchTab(name) {
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + name));
   if (name === 'market') market.show(); else market.hide();
   if (name === 'brain') brain.show(); else brain.hide();
+  if (name === 'sniper') sniper.show(); else sniper.hide();
   if (name === 'wallet') renderWallet();
   if (name === 'settings') renderSettings();
   window.scrollTo(0, 0);
@@ -627,7 +664,7 @@ const market = initMarket({
     addLog({ t: Date.now(), svc: 'bot', level: 'warn', msg: 'Mode réel suspendu : wallet verrouillé. Déverrouille-le (onglet Wallet) pour reprendre.' });
   }
   buildEngine();
-  brain.show();
+  sniper.show();
   renderLog();
   installHelp();
   startConnect();
@@ -668,4 +705,4 @@ async function checkUpdate() {
   } catch { /* hors ligne */ }
 }
 if (location.search.includes('u=')) history.replaceState(null, '', location.pathname); // nettoie l'URL après mise à jour
-setInterval(() => { if (!engine) return; renderLive(); if (brainOn()) brain.render(); }, 1000);
+setInterval(() => { if (!engine) return; renderLive(); if (brainOn()) brain.render(); if (sniperOn()) sniper.render(); }, 1000);

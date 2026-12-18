@@ -1,4 +1,4 @@
-// Infos X (Twitter) et pump.fun sur un memecoin, pour décider l'achat et la revente.
+// Infos X (Twitter) et pump.fun sur un memecoin, pour décider l'achat au lancement et la revente.
 //
 // Trois sources, toutes « au mieux » : si l'une ne répond pas, le bot décide sans elle (jamais bloqué).
 //  1. Les métadonnées du token (fichier IPFS donné par pump.fun à la création) : lien X, Telegram, site, description.
@@ -164,33 +164,4 @@ export class Socials {
       replies: P?.replies ?? null,
     };
   }
-}
-
-const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-
-/**
- * Infos X et pump.fun appliquées à la décision d'achat (m = résultat de marketCheck / trendCheck, modifié) :
- *  - créateur « en série » (maxCreatorCoins autres tokens ou plus en 24 h) : refusé ;
- *  - bonus de note (10 max) : compte X, Telegram, site, posts X qui citent le token, créateur qui a déjà réussi, commentaires.
- * Sans infos (pas encore lues, API injoignable) : neutre.
- */
-export function socialAdjust(m, soc, s) {
-  if (!soc) return m;
-  const c = soc.creator, max = Number(s.maxCreatorCoins) || 3;
-  if (c?.state === 'ok' && c.coins24h != null && c.coins24h >= max) { m.pass = false; m.fails.push(`créateur en série : ${c.coins24h} autres tokens lancés en 24 h`); }
-  let p = 0;
-  const meta = soc.meta, X = soc.x;
-  if (meta?.state === 'ok') {
-    const list = [meta.twitter && 'X', meta.telegram && 'Telegram', meta.website && 'site'].filter(Boolean);
-    p += (meta.twitter ? 3 : 0) + (meta.telegram ? 1 : 0) + (meta.website ? 1 : 0);
-    if (list.length) m.reasons.push(`pump.fun : ${list.join(' + ')}`);
-  }
-  if (X?.n5 != null && X.n5 > 0) {
-    p += clamp(X.n5, 0, 6) * (X.prev5 > 0 && X.n5 < X.prev5 * 0.5 ? 0.3 : 1);   // buzz qui retombe : peu de points
-    m.reasons.push(`X : ${X.n5} posts en 5 min (${X.prev5} avant)`);
-  }
-  if (c?.state === 'ok' && c.graduated > 0) { p += 2; m.reasons.push(`créateur : ${c.graduated} token(s) déjà réussi(s)`); }
-  if (soc.replies > 0) p += clamp(soc.replies / 5, 0, 2);
-  m.score = Math.round(clamp((m.score || 0) + clamp(p, 0, 10), 0, 100));
-  return m;
 }

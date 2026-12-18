@@ -3,16 +3,12 @@
 // Toucher un neurone ouvre sa fiche (pourquoi le bot l'achète ou non, liens pump.fun / Padre / DexScreener).
 import { perfStats } from './perf.js';
 import { ladderOf } from './risk.js';
+import { aimText } from './pnl.js';
+const xs = m => 'x' + String(m).replace('.', ',');
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sgn = (x, d = 1) => `${x >= 0 ? '+' : ''}${(x || 0).toFixed(d)}`;
-const xs = m => 'x' + String(m).replace('.', ',');
-/** Prochain objectif de vente d'une position : palier x2/x3/x10 ou cible du plan. */
-export function aimText(p, settings) {
-  const L = ladderOf(settings);
-  if (L.length) { const done = p.xDone || 0, nx = L[done]; return (done ? L.slice(0, done).map(m => xs(m) + ' ✓').join(' ') + ' · ' : '') + (nx ? `vise ${xs(nx)}` : ''); }
-  return p.plan ? `vise +${p.plan.tp2Pct} %` : '';
-}
+export { aimText };
 const CAT = { pos: '#ff3ea5', go: '#2bf5a0', wait: '#ffb547', risk: '#ff4d5e', no: '#5b5f7a' };
 const STAGES = {
   'acheté': ['go', 'Acheté par le bot.'],

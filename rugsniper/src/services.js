@@ -2,7 +2,7 @@
 
 // ------------------------------------------------------------------ RugCheck
 const RUGCHECK = 'https://api.rugcheck.xyz/v1';
-// Risques considérés critiques pour un memecoin (les autres, ex. « Low Liquidity », sont normaux sur un token neuf).
+// Risques considérés critiques pour un snipe (les autres, ex. « Low Liquidity », sont normaux sur un token neuf).
 const CRITICAL = /freeze|mint authority|single holder|top 10|high ownership|creator history|rugged|copycat|lp unlocked|unlocked lp/i;
 
 export async function rugcheckSummary(mint, timeoutMs = 6000) {
