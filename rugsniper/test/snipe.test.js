@@ -60,7 +60,36 @@ test('sniping : un lancement sain passe, avec une note et un plan de sortie rapi
   assert.equal(m.kind, 'snipe');
   const plan = snipePlan(DEFAULTS);
   assert.equal(plan.snipe, true);
-  assert.ok(plan.maxHoldMin <= 5 && plan.stopPct <= 20);
+  assert.equal(plan.targetX, 2);
+  assert.equal(plan.tp2Pct, 100, 'tout vendu à ×2');
+});
+
+test('sortie snipe : tout vendu à ×2, sauf exceptions', async () => {
+  const pos = (extra = {}) => ({ entryPrice: 1, peakPrice: 1, openedAt: Date.now(), plan: snipePlan(DEFAULTS), ...extra });
+  const L = (snipe = {}) => ({ curvePct: 30, bigSell30: 0, netOut30: 0, snipe: { accel: 1, sellPct: 20, lastBuySec: 2, ...snipe } });
+  const ex = (p, price, live = L()) => { p.peakPrice = Math.max(p.peakPrice, price); return exitDecision(p, { live, liquidity: {}, txns: { m5: { buys: 50, sells: 10 } } }, price, DEFAULTS); };
+  // ×2 : tout vendu
+  let d = ex(pos(), 2.05);
+  assert.equal(d.pct, 100); assert.match(d.reason, /×2\.05 atteint : tout vendu/);
+  // +60 % : on garde (la cible n'est pas atteinte, rien d'anormal)
+  assert.equal(ex(pos(), 1.6), null);
+  // exception « ça monte encore fort » à la cible : 80 % vendus, 20 % gardés
+  const p = pos();
+  d = ex(p, 2.1, L({ accel: 2.5, sellPct: 10, lastBuySec: 1 }));
+  assert.equal(d.pct, 80); assert.equal(d.tp1, true); assert.match(d.reason, /20% gardés/);
+  p.tp1Done = true;
+  assert.equal(ex(p, 2.6), null, 'le reste continue de monter');
+  d = ex(p, 2.1);                                    // −19 % depuis le plus haut (2,6)
+  assert.equal(d.pct, 100); assert.match(d.reason, /reste vendu/);
+  // exception « danger » : stop, plus d'acheteurs, durée max
+  assert.match(ex(pos(), 0.79).reason, /stop/);
+  assert.match(ex(pos(), 1.1, L({ lastBuySec: 25 })).reason, /plus d'acheteurs/);
+  assert.match(ex(pos({ openedAt: Date.now() - 9 * 60_000 }), 1.2).reason, /durée max/);
+  // exception « gain qui fond » : monté à +80 %, retombé à +40 % → vendu avant que ça disparaisse
+  const g = pos(); ex(g, 1.8);
+  assert.match(ex(g, 1.4).reason, /gains protégés/);
+  // les alarmes de rug passent avant tout
+  assert.match(ex(pos(), 1.5, { ...L(), bigSell30: 30 }).reason, /ANTI-RUG/);
 });
 
 test('sniping : les pièges de rug sont refusés avant l’achat', () => {
@@ -120,4 +149,23 @@ test('sniping désactivable : le token passe alors par l’analyse classique', (
     assert.equal(inSnipeWindow({ ...pair, live: { ...pair.live, snipe: { ...pair.live.snipe, ageSec: 400 } } }, DEFAULTS), false, 'trop vieux : analyse classique');
     e.dispose();
   });
+});
+
+test('100 % sniping (par défaut) : pas de découverte DexScreener ni de tendances, rien d’acheté hors des premières minutes', async () => {
+  const feed = new PumpFeed({});
+  const old = mkToken(feed, Date.now() - 400_000);               // 6 min 40 : hors fenêtre de sniping
+  for (let i = 0; i < 15; i++) old.trade(Date.now() - 30_000 + i * 1000, 'buy', 'B' + i, 0.4);
+  const e = engineWith(feed);
+  assert.equal(e.s.snipeOnly, true);
+  const calls = [];
+  const f0 = globalThis.fetch;
+  globalThis.fetch = async (url, o) => { calls.push(String(url)); return f0(url, o); };
+  e.running = true;
+  try {
+    await e.scan();
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(calls.filter(u => /token-profiles|token-boosts|geckoterminal/.test(u)).length, 0, 'aucune découverte hors pump.fun');
+    assert.equal(e.radar.some(r => r.mint === old.mint), false, 'token trop vieux : pas analysé pour un achat');
+    assert.equal(e.positions.length, 0);
+  } finally { globalThis.fetch = f0; e.running = false; e.dispose(); }
 });

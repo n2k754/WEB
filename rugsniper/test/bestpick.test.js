@@ -33,7 +33,7 @@ const onlySolana = Object.fromEntries(CHAINS.filter(c => c.id !== 'solana').map(
 
 test('25 $ de capital : quelques places, le meilleur token acheté en premier, les moyens écartés, mises rentables', async () => {
   store.clear();
-  const s = { ...DEFAULTS, riskLimits: true, ...onlySolana, paperStartSol: 0.43, useRugcheck: false, useGecko: false, useTA: false, confirmScans: 0, maxEntriesPerScan: 10, brainOn: false, minScore: 40 };
+  const s = { ...DEFAULTS, snipeOnly: false, riskLimits: true, ...onlySolana, paperStartSol: 0.43, useRugcheck: false, useGecko: false, useTA: false, confirmScans: 0, maxEntriesPerScan: 10, brainOn: false, minScore: 40 };
   const e = new Engine({ settings: s });
   // Le bot a déjà vu passer beaucoup de candidats ces dernières minutes (rangs 60 à 89).
   for (let i = 0; i < 30; i++) e.rankBook.add('old' + i, 60 + i, Date.now() - 60_000);

@@ -164,9 +164,8 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
     if ((L.netOut30 ?? 0) >= out) return { pct: 100, reason: `ANTI-RUG : ${L.netOut30}% de la réserve sortie en 30 s`, urgent: true };
   }
 
-  // 1 ter. Snipe : plus personne n'achète → le token meurt, on sort avant que les premiers acheteurs ne vendent tout
-  if (pos.plan?.snipe && L?.snipe && L.snipe.lastBuySec >= (Number(s.snipeDeadSec) || 20) && pnl < (pos.plan.tp1Pct || 35))
-    return { pct: 100, reason: `snipe : plus d'acheteurs depuis ${L.snipe.lastBuySec} s (${pnl.toFixed(1)}%)` };
+  // 1 ter. Snipe : tout vendre dès que la mise est multipliée (×2 par défaut), sauf exceptions (voir snipeExit)
+  if (pos.plan?.snipe) return snipeExit(pos, L, { pnl, fromPeak, peakPnl, heldMin: (now - pos.openedAt) / 60000 }, s);
 
   // Plan décidé par le bot à l'entrée (sinon : seuils fixes des Réglages).
   const x = s.autoPrice !== false && pos.plan ? pos.plan : null;
@@ -197,6 +196,40 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
   const strong = x && pnl > 10 && fromPeak < 8 && buys > sells;
   const holdLimit = (x ? x.maxHoldMin : s.maxHoldMin) * (strong ? 1.6 : 1);
   if (heldMin >= holdLimit) return { pct: 100, reason: `durée max (${pnl.toFixed(1)}%)` };
+  return null;
+}
+
+/**
+ * Sortie d'un snipe. Règle : TOUT vendre dès que la mise est multipliée (snipeTargetX, ×2 par défaut).
+ * Exceptions :
+ *  - danger → vendre AVANT la cible : stop, plus personne n'achète, durée max (les alarmes de rug passent avant, plus haut) ;
+ *  - gain qui fond → vendre avant la cible : la position a dépassé +trailAct % puis perd trail % depuis son plus haut ;
+ *  - ça monte encore fort au moment de la cible → vendre (100 − moonbag) % et garder un petit reste,
+ *    revendu au premier recul de moonTrail %, à moonMaxX ou si plus personne n'achète.
+ */
+export function snipeExit(pos, L, { pnl, fromPeak, peakPnl, heldMin }, s) {
+  const P = pos.plan, S = L?.snipe;
+  const x = Number(P.targetX) || 2;
+  const dead = Number(s.snipeDeadSec) || 20;
+  const noBuyers = S && S.lastBuySec >= dead;
+  if (pos.tp1Done) {                                   // le petit reste gardé après la cible
+    if (fromPeak >= P.moonTrailPct) return { pct: 100, reason: `reste vendu : −${fromPeak.toFixed(1)}% du plus haut (+${pnl.toFixed(0)}%)` };
+    if (pnl >= (P.moonMaxX - 1) * 100) return { pct: 100, reason: `reste vendu à ×${(1 + pnl / 100).toFixed(1)}` };
+    if (noBuyers) return { pct: 100, reason: `reste vendu : plus d'acheteurs depuis ${S.lastBuySec} s` };
+    if (pnl <= 0) return { pct: 100, reason: `reste vendu au prix d'entrée (${pnl.toFixed(1)}%)` };
+    if (heldMin >= P.maxHoldMin * 2) return { pct: 100, reason: `reste vendu : durée max (+${pnl.toFixed(0)}%)` };
+    return null;
+  }
+  if (pnl >= P.tp2Pct) {
+    const strong = S && S.accel >= 1.5 && S.sellPct < 30 && S.lastBuySec <= 3;
+    const keep = Math.max(0, Math.min(50, Number(P.moonbagPct) || 0));
+    if (strong && keep > 0) return { pct: 100 - keep, reason: `×${x} atteint (+${pnl.toFixed(0)}%) : ${100 - keep}% vendus, ${keep}% gardés car ça monte encore`, tp1: true };
+    return { pct: 100, reason: `×${(1 + pnl / 100).toFixed(2)} atteint : tout vendu (+${pnl.toFixed(0)}%)` };
+  }
+  if (pnl <= -P.stopPct) return { pct: 100, reason: `stop ${pnl.toFixed(1)}%` };
+  if (peakPnl >= P.trailActPct && fromPeak >= P.trailPct) return { pct: 100, reason: `gains protégés : −${fromPeak.toFixed(1)}% depuis +${peakPnl.toFixed(0)}% (pnl ${pnl >= 0 ? '+' : ''}${pnl.toFixed(1)}%)` };
+  if (noBuyers) return { pct: 100, reason: `plus d'acheteurs depuis ${S.lastBuySec} s (${pnl >= 0 ? '+' : ''}${pnl.toFixed(1)}%)` };
+  if (heldMin >= P.maxHoldMin) return { pct: 100, reason: `durée max ${P.maxHoldMin} min (${pnl >= 0 ? '+' : ''}${pnl.toFixed(1)}%)` };
   return null;
 }
 

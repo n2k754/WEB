@@ -531,7 +531,7 @@ function render() {
     mode = live ? 'ARGENT RÉEL' : 'SIMULATION · argent fictif';
     const nT = all.filter(n => n.kind === 'trend').length, nS = all.filter(n => n.kind === 'snipe').length;
     head = on ? `Le cerveau analyse ${all.length} ${mk.what} en direct : ${nS} en sniping (premières secondes), ${all.length - nT - nS} tout juste sortis, ${nT} en tendance.` : 'Le cerveau est en pause : il n’achète rien.';
-    sub = on ? `<b>${k('go')}</b> prometteurs · <b>${k('wait')}</b> en observation · <b>${S.positions.length}</b> position${S.positions.length > 1 ? 's' : ''} ouverte${S.positions.length > 1 ? 's' : ''}. ${S.settings.selective !== false ? 'Mode très sélectif : il n’achète que les meilleurs, dès les premières secondes sur pump.fun.' : 'Il achète et revend seul selon tes règles.'}`
+    sub = on ? `<b>${k('go')}</b> prometteurs · <b>${k('wait')}</b> en observation · <b>${S.positions.length}</b> position${S.positions.length > 1 ? 's' : ''} ouverte${S.positions.length > 1 ? 's' : ''}. ${S.settings.snipeOn !== false && S.settings.snipeOnly !== false ? `🎯 100 % sniping pump.fun : il achète dans les premières secondes si le lancement est sain, et vend tout à ×${S.settings.snipeTargetX || 2} (plus tôt en cas de danger).` : S.settings.selective !== false ? 'Mode très sélectif : il n’achète que les meilleurs, dès les premières secondes sur pump.fun.' : 'Il achète et revend seul selon tes règles.'}`
       : `Appuie sur Démarrer pour qu’il cherche des ${mk.what} à acheter.${S.positions.length ? ' Les positions ouvertes restent surveillées et seront vendues selon les règles.' : ''}`;
     const solPx = S.sol?.at(-1)?.[1];
     kpis = [['Argent disponible', `${fmt(S.balance, 3)} SOL`, solPx ? `≈ ${usd(S.balance * solPx)}` : ''],
@@ -628,7 +628,10 @@ function renderWhy(m) {
   if (on && S.positions.length >= slots) problems.push(`<b>Toutes les places sont prises</b> (${S.positions.length}/${slots} positions) : il attend une vente pour racheter.`);
   if (on && S.settings.pumpLive !== false && pump && pump !== 'connecté') problems.push(`Flux pump.fun en direct : <b>${esc(pump)}</b>. Sans lui, il ne voit pas les nouveaux tokens à la seconde (vérifie la connexion internet).`);
   if (noRug) problems.push(`<b>${noRug} memecoin${noRug > 1 ? 's' : ''} prêt${noRug > 1 ? 's' : ''} à acheter</b> mais la vérification anti-rug n’a pas pu se faire (RugCheck ou Jupiter injoignable). Le bot n’achète jamais sans elle.`);
-  if (on && onSince && Date.now() - onSince > 60_000 && !analysed) problems.push('<b>Aucune donnée reçue</b> depuis 1 min : DexScreener est peut-être injoignable (connexion, VPN, pare-feu).');
+  const snipeOnly = S.settings.snipeOn !== false && S.settings.snipeOnly !== false;
+  if (on && onSince && Date.now() - onSince > 60_000 && !analysed) problems.push(snipeOnly
+    ? '<b>Aucun nouveau token reçu de pump.fun</b> depuis 1 min : en 100 % sniping, le bot ne travaille qu’avec le flux pump.fun en direct (vérifie la connexion, le VPN ou le pare-feu).'
+    : '<b>Aucune donnée reçue</b> depuis 1 min : DexScreener est peut-être injoignable (connexion, VPN, pare-feu).');
   // 2) filtres : raisons les plus fréquentes et tokens passés tout près
   const count = new Map();
   for (const r of (S.radar || []).filter(r => r.stage === 'filtré' || /✗|insuffisant/.test(r.stage))) for (const f of new Set(r.fails.map(whyOf))) count.set(f, (count.get(f) || 0) + 1);

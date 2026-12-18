@@ -107,12 +107,15 @@ export const DEFAULTS = {
   snipeMaxBundleSol: 3,
   snipeMaxCurvePct: 50,       // courbe pump.fun remplie à 50 % max (sinon trop tard)
   snipeMinScore: 60,
-  snipeStopPct: 18,           // sortie : stop serré
-  snipeTp1Pct: 35,            // TP1 : une partie encaissée (tp1SellPct)
-  snipeTp2Pct: 90,            // tout vendu
-  snipeTrailActPct: 25,
-  snipeTrailPct: 12,
-  snipeMaxHoldMin: 4,         // un snipe ne traîne pas
+  snipeOnly: true,            // 100 % sniping : le bot n'achète QUE des tokens pump.fun tout neufs (pas de tendances ni d'analyse classique)
+  snipeTargetX: 2,            // tout vendre dès que la mise est multipliée par 2 (sauf exceptions ci-dessous)
+  snipeStopPct: 20,           // exception : stop à −20 %
+  snipeTrailActPct: 50,       // exception : après +50 %, un recul de snipeTrailPct depuis le plus haut fait vendre (gains protégés)
+  snipeTrailPct: 20,
+  snipeMoonbagPct: 20,        // exception : à la cible, si ça monte encore fort, 20 % sont gardés…
+  snipeMoonTrailPct: 15,      // …et revendus au premier recul de 15 %
+  snipeMoonMaxX: 5,           // …ou à ×5
+  snipeMaxHoldMin: 8,         // exception : durée max d'un snipe
   snipeMaxChasePct: 15,       // prix monté de plus de 15 % pendant les vérifications : pas d'achat
   snipeDeadSec: 20,           // plus aucun achat depuis 20 s : sortie
   snipeRugcheck: false,       // attendre RugCheck avant un snipe (plus lent ; il ne sait presque rien d'un token de quelques secondes)
@@ -265,6 +268,8 @@ export const FIELDS = [
   ]],
   ['Sniping pump.fun (premières minutes)', [
     ['snipeOn', 'Sniping sur le flux pump.fun en direct', 'bool'],
+    ['snipeOnly', '100 % sniping (rien d’autre n’est acheté)', 'bool'],
+    ['snipeTargetX', 'Tout vendre quand la mise est multipliée par (×)', 'num'],
     ['snipeMaxAgeSec', 'Fenêtre de sniping (s)', 'num'],
     ['snipeMinBuyers', 'Acheteurs différents min (60 s)', 'num'],
     ['snipeMinBuySol', 'SOL achetés min (60 s)', 'num'],
@@ -274,11 +279,12 @@ export const FIELDS = [
     ['snipeMaxBundle', 'Achats groupés au lancement max (portefeuilles)', 'num'],
     ['snipeMaxCurvePct', 'Courbe remplie max (%)', 'num'],
     ['snipeMinScore', 'Note sniping min', 'num'],
-    ['snipeStopPct', 'Snipe : stop (%)', 'num'],
-    ['snipeTp1Pct', 'Snipe : TP1 (%)', 'num'],
-    ['snipeTp2Pct', 'Snipe : tout vendre à (%)', 'num'],
-    ['snipeMaxHoldMin', 'Snipe : durée max (min)', 'num'],
-    ['snipeDeadSec', 'Snipe : sortie si plus d’achat depuis (s)', 'num'],
+    ['snipeStopPct', 'Exception : stop (%)', 'num'],
+    ['snipeTrailActPct', 'Exception : gains protégés à partir de (+%)', 'num'],
+    ['snipeTrailPct', 'Exception : recul depuis le plus haut qui fait vendre (%)', 'num'],
+    ['snipeMoonbagPct', 'Exception : part gardée si ça monte encore à la cible (%)', 'num'],
+    ['snipeMaxHoldMin', 'Exception : durée max (min)', 'num'],
+    ['snipeDeadSec', 'Exception : vendre si plus d’achat depuis (s)', 'num'],
     ['snipeRugcheck', 'Snipe : attendre RugCheck (plus lent)', 'bool'],
   ]],
   ['Chasse : tous les memecoins Solana', [

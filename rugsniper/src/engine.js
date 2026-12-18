@@ -323,7 +323,7 @@ export class Engine {
   }
 
   async refreshBalance() {
-    try { this.balance = this.trader ? await this.trader.balance() : null; this.recordEquity(); } catch (e) { this.log(`solde : ${e.message}`, 'err', this.signer?.kind === 'phantom' ? 'phantom' : 'bot'); }
+    try { this.balance = this.trader ? await this.trader.balance() : null; this.balanceAt = Date.now(); this.recordEquity(); } catch (e) { this.log(`solde : ${e.message}`, 'err', this.signer?.kind === 'phantom' ? 'phantom' : 'bot'); }
     this.onUpdate();
   }
 
@@ -360,7 +360,8 @@ export class Engine {
     // Découverte espacée (les sources n'émettent pas plus vite) ; l'analyse des tokens suivis, elle, tourne à chaque cycle.
     let tokens = new Map();
     let discoveredNow = false;
-    if (Date.now() - (this.lastDiscover || 0) >= (Number(s.discoverSec) || 5) * 1000) {
+    const snipeOnly = s.snipeOn !== false && s.snipeOnly !== false;   // 100 % sniping : seuls les tokens neufs du flux pump.fun comptent
+    if (!snipeOnly && Date.now() - (this.lastDiscover || 0) >= (Number(s.discoverSec) || 5) * 1000) {
       this.lastDiscover = Date.now();
       discoveredNow = true;
       const r = await discoverTokens({ useGecko: s.useGecko });
@@ -370,7 +371,7 @@ export class Engine {
     }
     // Tendances : memecoins Solana déjà établis qui repartent (une requête toutes les 30 s, en rotation)
     // (en tâche de fond : le cycle d'analyse n'attend jamais GeckoTerminal ; résultats fusionnés au cycle suivant)
-    if (s.huntTrend !== false && s.useGecko !== false && !this.trendJob && Date.now() - (this.lastTrend || 0) >= 30_000) {
+    if (!snipeOnly && s.huntTrend !== false && s.useGecko !== false && !this.trendJob && Date.now() - (this.lastTrend || 0) >= 30_000) {
       this.lastTrend = Date.now();
       this.trendJob = discoverTrends().then(r => { this.trendFound = r; }).catch(() => {}).finally(() => { this.trendJob = null; });
     }
@@ -392,7 +393,8 @@ export class Engine {
     // Purge : tokens neufs après ageMaxMin, tendances quand elles ne sont plus dans les classements, et liste trop longue
     const keepTrend = (Number(s.trendKeepMin) || 30) * 60000;
     for (const [mint, w] of this.watch) {
-      if (w.trend ? now - (w.seenAt || w.firstSeen) > keepTrend : now - w.firstSeen > (s.ageMaxMin + 5) * 60000) this.watch.delete(mint);
+      const keepNew = snipeOnly ? ((Number(s.snipeMaxAgeSec) || 180) + 30) * 1000 : (s.ageMaxMin + 5) * 60000;
+      if (w.trend ? now - (w.seenAt || w.firstSeen) > keepTrend : now - w.firstSeen > keepNew) this.watch.delete(mint);
     }
     while (this.watch.size > (Number(s.watchMax) || 300)) this.watch.delete(this.watch.keys().next().value);
 
@@ -428,6 +430,7 @@ export class Engine {
       const trendMode = ageNow > s.ageMaxMin && s.huntTrend !== false;
       if (!trendMode && s.huntNew === false && ageNow <= s.ageMaxMin) { w.nextCheck = now + 60_000; continue; }
       const snipeMode = !trendMode && inSnipeWindow(pair, s);   // premières minutes, flux pump.fun en direct : sniping
+      if (snipeOnly && !snipeMode) { w.nextCheck = now + 60_000; continue; }   // 100 % sniping : le reste n'est pas acheté
       const m0 = trendMode ? trendCheck(pair, sx, now) : snipeMode ? snipeCheck(pair, s) : { ...marketCheck(pair, sx, now), kind: 'new' };
       if (s.pumpOnly !== false && (pair.chainId || 'solana') === 'solana' && !isPumpToken(mint, pair.dexId)) { m0.pass = false; m0.fails.push('pas un memecoin pump.fun'); }
       else if ((pair.live?.devSoldPct ?? 0) >= this.devBlockPct()) { m0.pass = false; m0.fails.push(`le créateur a vendu ${pair.live.devSoldPct}% de ses tokens`); }
@@ -672,7 +675,9 @@ export class Engine {
     // Le prix a pu bouger pendant les vérifications anti-rug : le bot rachète au prix du moment, pas à l'ancien.
     let buyPair = pair;
     let buyPrice = priceInSol(pair, solUsdPrice);
-    const balP = Promise.resolve(this.trader.balance()); // lecture du solde en parallèle du prix frais
+    // Snipe : solde récent déjà connu (relu après chaque achat et chaque vente) → pas d'aller-retour réseau avant d'acheter.
+    const cached = snipe && this.balance != null && Date.now() - (this.balanceAt || 0) < 20_000;
+    const balP = cached ? Promise.resolve(this.balance) : Promise.resolve(this.trader.balance()); // lecture du solde en parallèle du prix frais
     balP.catch(() => {});
     if (plan) {
       const fresh = this.tapePair(mint, solUsdPrice) || await fetchPairs([mint], { ttlMs: 0 }).then(r => r.get(mint)).catch(() => null);

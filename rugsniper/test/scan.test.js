@@ -33,7 +33,7 @@ globalThis.fetch = async url => {
 const { Engine } = await import('../src/engine.js');
 const CFG = await import('../src/config.js');
 // ces tests vérifient l'analyse multi-chaînes : toutes les chaînes activées (par défaut, seulement Solana)
-const DEFAULTS = { ...CFG.DEFAULTS, riskLimits: true, ...Object.fromEntries(CFG.CHAINS.map(c => [`chain_${c.id}`, true])) };
+const DEFAULTS = { ...CFG.DEFAULTS, snipeOnly: false, riskLimits: true, ...Object.fromEntries(CFG.CHAINS.map(c => [`chain_${c.id}`, true])) };
 
 test('scan complet : plusieurs blockchains en même temps, plafond par chaîne, mises différentes', async () => {
   store.clear();

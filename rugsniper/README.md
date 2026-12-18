@@ -156,13 +156,16 @@ L'achat du créateur ne compte pas comme de l'intérêt.
 
 **Il achète tout de suite.** Un token sur la courbe pump.fun n'a ni mint authority ni freeze authority : le programme les verrouille. RugCheck ne sait presque rien d'un token de quelques secondes, donc le bot ne l'attend pas (réglage `snipeRugcheck` pour l'exiger quand même).
 
-**Il revend vite, avant le rug :**
-- TP1 à +35 % (une partie vendue), tout vendu à +90 % ;
-- stop à −18 %, trailing stop, 4 min au maximum ;
-- sortie si plus personne n'achète depuis 20 s ;
-- les alarmes anti-rug restent actives : créateur qui vend, gros portefeuille ou foule qui vide la réserve.
+**100 % sniping (par défaut, `snipeOnly`).** Le bot n'achète que ça : ni tendances ni analyse classique. Il n'interroge même plus DexScreener pour découvrir des tokens, tout vient du flux pump.fun. Si tu désactives ce réglage, un token de plus de 3 minutes passe par l'analyse classique décrite plus bas.
 
-Après 3 minutes, un token passe par l'analyse classique décrite plus bas. Dans la vue cerveau, les neurones en sniping ont un anneau rose. Tous les seuils se règlent dans **Réglages → Sniping pump.fun**.
+**Revente : tout est vendu dès que la mise est multipliée par 2** (`snipeTargetX`), sauf exceptions :
+- **Danger, il vend avant ×2** :
+  - les alarmes de rug d'abord : créateur qui vend, gros portefeuille ou foule qui vide la réserve, chute brutale ;
+  - stop à −20 % ;
+  - plus personne n'achète depuis 20 s ;
+  - 8 min au maximum.
+- **Gains qui fondent, il vend avant ×2** : après +50 %, un recul de 20 % depuis le plus haut fait tout vendre.
+- **Ça monte encore fort à ×2** (achats qui accélèrent, peu de ventes) : il vend 80 % et garde 20 %. Ce reste est vendu au premier recul de 15 %, à ×5, ou si plus personne n'achète. Dans la vue cerveau, les neurones en sniping ont un anneau rose. Tous les seuils se règlent dans **Réglages → Sniping pump.fun**.
 
 Limites :
 - le bundle n'est détectable que pour les tokens vus dès leur création ;

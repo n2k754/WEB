@@ -80,14 +80,20 @@ export function snipeCheck(pair, s) {
   return { pass: fails.length === 0, score, reasons, fails, ageMin: S.ageSec / 60, mcap: pair.marketCap || 0, liq: pair.liquidity?.usd || 0, ratio: S.sellPct > 0 ? 100 / S.sellPct : 99, kind: 'snipe' };
 }
 
-/** Plan de sortie d'un snipe : encaisser vite, couper vite. Même format que planTrade. */
+/**
+ * Plan de sortie d'un snipe (même format que planTrade) : tout vendre dès que la mise est multipliée par targetX,
+ * sauf exceptions (voir snipeExit dans risk.js).
+ */
 export function snipePlan(s) {
-  const stopPct = n(s, 'snipeStopPct', 18), tp1Pct = n(s, 'snipeTp1Pct', 35), tp2Pct = n(s, 'snipeTp2Pct', 90);
+  const targetX = Math.max(1.1, n(s, 'snipeTargetX', 2));
+  const tp2Pct = Math.round((targetX - 1) * 100);
+  const stopPct = n(s, 'snipeStopPct', 20);
   return {
-    ok: true, snipe: true, stopPct, tp1Pct, tp2Pct,
-    trailActPct: n(s, 'snipeTrailActPct', 25), trailPct: n(s, 'snipeTrailPct', 12),
-    maxHoldMin: n(s, 'snipeMaxHoldMin', 4), maxChasePct: n(s, 'snipeMaxChasePct', 15),
-    rr: round(tp2Pct / stopPct, 2), why: `snipe : +${tp1Pct}% / +${tp2Pct}% · stop −${stopPct}%`,
+    ok: true, snipe: true, targetX, stopPct, tp1Pct: tp2Pct, tp2Pct,
+    trailActPct: n(s, 'snipeTrailActPct', 50), trailPct: n(s, 'snipeTrailPct', 20),
+    moonbagPct: n(s, 'snipeMoonbagPct', 20), moonTrailPct: n(s, 'snipeMoonTrailPct', 15), moonMaxX: n(s, 'snipeMoonMaxX', 5),
+    maxHoldMin: n(s, 'snipeMaxHoldMin', 8), maxChasePct: n(s, 'snipeMaxChasePct', 15),
+    rr: round(tp2Pct / stopPct, 2), why: `snipe : tout vendu à ×${targetX} · stop −${stopPct}%`,
   };
 }
 
