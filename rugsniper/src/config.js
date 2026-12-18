@@ -18,7 +18,7 @@ export const chainLabel = id => CHAINS.find(c => c.id === id)?.label || id;
 
 export const DEFAULTS = {
   // --- Mode ---
-  settingsVersion: 15,
+  settingsVersion: 16,
   autoStart: true,            // le bot démarre tout seul à l'ouverture de l'app
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
   signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
@@ -147,6 +147,7 @@ export const DEFAULTS = {
 
   // --- Sorties (utilisées seulement si « Le bot décide des prix » est désactivé) ---
   stopLossPct: 25,
+  sellAtX: '2,3,10',          // paliers de vente : x2 (mise récupérée), x3, x10 (tout vendu). Vide = boucle de profit ci-dessous
   quickProfitPct: 20,         // boucle de profit : tout vendre dès +20 % (au moins 1,2 × le stop du trade), puis chercher le suivant. 0 = désactivé
   tp1Pct: 40,
   tp1SellPct: 50,
@@ -324,13 +325,16 @@ export const FIELDS = [
     ['brainOn', 'Le bot s’adapte (marché, résultats, chaque blockchain)', 'bool'],
     ['maxPerChainPct', 'Max de positions sur une même chaîne (%)', 'num'],
   ]],
+  ['Vente automatique en profit', [
+    ['sellAtX', 'Vendre à x… (ex. 2,3,10 · vide = vendre dès +X %)', 'text'],
+  ]],
   ['Le bot décide des prix', [
     ['autoPrice', 'Le bot fixe lui-même cible / stop / trailing selon le gain possible', 'bool'],
     ['minRewardRisk', 'Acheter seulement si gain possible ≥ X × risque', 'num'],
   ]],
   ['Sorties fixes (si le bot ne décide pas)', [
     ['stopLossPct', 'Stop loss (%)', 'num'],
-    ['quickProfitPct', 'Boucle de profit : tout vendre dès (+%) (0 = non)', 'num'],
+    ['quickProfitPct', 'Si pas de paliers : tout vendre dès (+%) (0 = non)', 'num'],
     ['tp1Pct', 'Take profit 1 (%)', 'num'],
     ['tp1SellPct', 'Part vendue au TP1 (%)', 'num'],
     ['tp2Pct', 'Take profit 2 : tout vendre (%)', 'num'],

@@ -17,6 +17,7 @@ const { loadSettings, saveSettings, DEFAULTS, FIELDS, CHAINS } = await import('.
 const { Engine } = await import('../src/engine.js');
 const { keypairSigner, LiveTrader, Rpc } = await import('../src/trader.js');
 const { fetchPairs, solUsd, configureRate } = await import('../src/dex.js');
+const { ladderOf } = await import('../src/risk.js');
 configureRate({ geckoGapMs: 2500 }); // IP du PC (pas de 4G partagée) : bougies pour l'analyse technique plus fréquentes
 const { narrativeBoost, THEMES } = await import('../src/narrative.js');
 const { minStakeSol, roundTripCostSol } = await import('../src/costs.js');
@@ -200,7 +201,7 @@ function snapshot() {
     dayPnl: engine.state.dayPnl || 0,
     equity: series.equity.slice(-720),
     sol: series.sol.slice(-360),
-    positions: engine.positions.map(p => ({ id: p.id, sym: p.sym, name: p.name, mint: p.mint, url: p.url, chain: p.chain, pairAddress: p.pairAddress, solIn: p.solIn, solOut: p.solOut, valueSol: p.valueSol, pnlPct: p.pnlPct, openedAt: p.openedAt, tp1Done: p.tp1Done, theme: p.theme, priceSrc: p.priceSrc, hunt: p.hunt || 'new', social: engine.social?.snap(p.mint) || null })),
+    positions: engine.positions.map(p => ({ id: p.id, sym: p.sym, name: p.name, mint: p.mint, url: p.url, chain: p.chain, pairAddress: p.pairAddress, solIn: p.solIn, solOut: p.solOut, valueSol: p.valueSol, pnlPct: p.pnlPct, openedAt: p.openedAt, tp1Done: p.tp1Done, xDone: p.xDone || 0, theme: p.theme, priceSrc: p.priceSrc, hunt: p.hunt || 'new', social: engine.social?.snap(p.mint) || null })),
     trades: engine.state.trades.filter(t => t.mode === settings.mode).slice(0, 60).map(t => ({ sym: t.sym, pnlSol: t.pnlSol, x: t.solOut / t.solIn, openedAt: t.openedAt, closedAt: t.closedAt, reason: t.closeReason, url: t.url, theme: t.theme })),
     radar: engine.radar.slice(0, 160).map(r => ({
       mint: r.mint, sym: r.pair.baseToken.symbol, name: r.pair.baseToken.name, score: r.score, stage: r.stage, theme: r.theme,
@@ -222,7 +223,7 @@ function snapshot() {
     stocks: stocks.snapshot(),
     ds: ds.snapshot(),
     btc: settings.btcMarkets === false ? null : { status: btc.status, data: btc.data && { ...btc.data, markets: btc.data.markets.slice(0, 40) }, history: btc.history.slice(-120) },
-    capital: { slots: engine.maxSlots(), minStake: minStakeSol(settings), roundTrip: roundTripCostSol(settings), maxFeePct: settings.maxFeePct, maxStake: (engine.equityNow() ?? 0) * (Number(settings.maxTradePct) || 10) / 100 },
+    capital: { slots: engine.maxSlots(), minStake: minStakeSol(settings), roundTrip: roundTripCostSol(settings), maxFeePct: settings.maxFeePct, maxStake: (engine.equityNow() ?? 0) * (Number(settings.maxTradePct) || 10) / 100, ladder: ladderOf(settings) },
     tracker: tracker(),
     wallet: { exists: !!w, pubkey: w?.pubkey || null, unlocked: !!keypair, remembered: existsSync(KEEP) },
     market: { id: settings.market, on: marketOn() },

@@ -167,12 +167,25 @@ Il revend au bon moment selon le plan fixé à l'achat :
 
 Tant que tu ne l'arrêtes pas, le bot répète la même boucle :
 1. **Il achète plusieurs memecoins en même temps** : jusqu'à 5 positions (`maxPositions`). Toutes les places libres peuvent se remplir dans le même cycle (`maxEntriesPerScan` = 5), les meilleurs candidats d'abord.
-2. **Il revend chacun dès qu'il est assez en profit** : tout est vendu à **+20 %** (`quickProfitPct`). Si le stop du trade est large, l'objectif monte à au moins 1,2 × ce stop (stop à 25 % → objectif +30 %), pour toujours viser plus de gain que de risque.
+2. **Il revend automatiquement en profit, par paliers x2 / x3 / x10** (`sellAtX`, voir ci-dessous).
 3. **Dès qu'une place se libère**, il cherche tout de suite le memecoin suivant.
 
 Le stop et les sorties anti-rug restent actifs. Un bot qui ne vendrait **qu'en profit** garderait les tokens qui s'effondrent jusqu'à zéro : ses places seraient bloquées et la boucle s'arrêterait. Aucun bot ne peut garantir que chaque trade finit en profit.
 
-`quickProfitPct` = 0 revient aux sorties du plan : TP1 partiel, cible, suiveur.
+### 💰 Vente automatique à x2, x3, x10
+
+Réglage `sellAtX` (Réglages → « Vente automatique en profit »), par défaut `2,3,10` :
+
+| Le token atteint | Le bot vend | Ce qu'il reste |
+|---|---|---|
+| **x2** (+100 %) | 50 % : ta mise est récupérée | 50 %, stop remonté au prix d'entrée |
+| **x3** (+200 %) | la moitié du reste (25 % de départ) | 25 % |
+| **x10** (+900 %) | tout | — |
+
+- Tu peux mettre d'autres paliers : `1.5,2,5`, `2,5,10,20`… (décimales avec un point). Au 1er palier, le bot vend de quoi récupérer ta mise (x2 → 50 %, x3 → 33 %) ; le reste se répartit, et tout est vendu au dernier palier. S'il saute plusieurs paliers d'un coup, il vend les parts correspondantes en une fois.
+- Entre deux paliers, un **stop suiveur** protège le gain : avant x2, il vend si le token retombe de 25 % sous son plus haut (après au moins +40 %) ; après x2, le reste suit à 35 % sous le plus haut et a plus de temps pour viser x10.
+- Le stop et l'anti-rug restent actifs. **La plupart des memecoins n'atteignent jamais x2**, et très peu font x10 : beaucoup de trades se termineront par le stop suiveur (petit profit) ou par le stop (perte).
+- Champ **vide** = ancienne boucle : tout vendre dès **+20 %** (`quickProfitPct`, au moins 1,2 × le stop). `quickProfitPct` = 0 en plus revient aux sorties du plan : TP1 partiel, cible, suiveur.
 
 **Sur Mac**, la boucle tourne tant que la fenêtre du bot est ouverte : le Mac ne se met pas en veille. En cas d'erreur imprévue, le bot redémarre tout seul en 5 s et reprend ses positions. **Sur téléphone**, elle tourne tant que l'app est ouverte au premier plan.
 

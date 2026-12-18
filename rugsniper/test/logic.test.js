@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { marketCheck, exitDecision } from '../src/risk.js';
 import { DEFAULTS as CFG } from '../src/config.js';
-const DEFAULTS = { ...CFG, quickProfitPct: 0 };   // sorties classiques du plan (la boucle de profit est testée dans plan.test.js)
+const DEFAULTS = { ...CFG, quickProfitPct: 0, sellAtX: '' };   // sorties classiques du plan (la boucle de profit est testée dans plan.test.js)
 import { PaperTrader } from '../src/trader.js';
 
 const now = 1_800_000_000_000;

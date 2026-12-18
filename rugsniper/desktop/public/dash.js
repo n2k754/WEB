@@ -286,7 +286,7 @@ function render() {
     : '<small class="muted">Aucune actualité reçue (connexion aux flux RSS en cours ou bloquée).</small>';
   // positions
   $('#positions').html = S.positions.length ? S.positions.map(p => `<div class="it"><a class="t" href="${link(p.url)}" target="_blank" rel="noopener" style="color:inherit">${esc(p.sym)}</a>
-    <div><b class="${p.pnlPct >= 0 ? 'pos' : 'neg'}">${p.pnlPct == null ? '…' : sgn(p.pnlPct, 1) + '%'}</b> <small>${fmt(p.solIn, 3)} SOL · ${ago(p.openedAt)}${p.tp1Done ? ' · TP1 ✓' : ''}${p.priceSrc === 'tape' ? ' · ⚡ direct' : ''}</small></div>
+    <div><b class="${p.pnlPct >= 0 ? 'pos' : 'neg'}">${p.pnlPct == null ? '…' : sgn(p.pnlPct, 1) + '%'}</b> <small>${fmt(p.solIn, 3)} SOL · ${ago(p.openedAt)}${p.xDone ? ' · ' + (S.capital?.ladder || []).slice(0, p.xDone).map(m => 'x' + m + ' ✓').join(' ') : p.tp1Done ? ' · TP1 ✓' : ''}${(S.capital?.ladder || [])[p.xDone || 0] ? ' · vise x' + S.capital.ladder[p.xDone || 0] : ''}${p.priceSrc === 'tape' ? ' · ⚡ direct' : ''}</small></div>
     <button class="btn danger" data-sell="${esc(p.id)}">Vendre</button></div>`).join('')
     : `<small class="muted">Aucune position. ${S.running ? 'Le bot achète seul dès qu’un token passe le score et l’anti-rug.' : 'Démarre le bot pour qu’il trade seul.'}</small>`;
   renderTA();

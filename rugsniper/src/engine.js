@@ -834,6 +834,7 @@ export class Engine {
       pos.units = d.pct >= 100 ? 0 : pos.units * (1 - d.pct / 100);
       pos.sells.push({ t: Date.now(), pct: d.pct, reason: d.reason, sol: r.solOut, sig: r.sig });
       if (d.tp1) pos.tp1Done = true;
+      if (d.xStep) { pos.xDone = d.xStep; pos.tp1Done = true; }   // palier x2/x3… encaissé : stop remonté à l'entrée
       if (d.pct >= 100 || r.soldRaw === 0n) { this.close(pos, d.reason); this.reclaimRent(pos); }
       this.onTrade({ side: 'sell', pos, reason: d.reason });
       if (!pos.open && this.running) this.wake('scan');   // boucle : une place se libère → le bot cherche tout de suite le prochain memecoin

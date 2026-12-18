@@ -14,7 +14,7 @@ import { PumpFeed } from './pumpfeed.js';
 import { BtcWatch } from './btcmarkets.js';
 import { minStakeSol } from './costs.js';
 import { goLiveCheck } from './golive.js';
-import { mountBrain } from './brainview.js';
+import { mountBrain, aimText } from './brainview.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -182,8 +182,8 @@ function renderLive() {
     <div class="item tap" data-pos="${esc(p.id)}">
       <div class="row between"><span class="t">${esc(p.sym)} <span class="muted small mono">${esc(p.dexId)} · ${esc(chainLabel(p.chain || 'solana'))}</span></span>
         <span class="${(p.pnlPct || 0) >= 0 ? 'pos' : 'neg'}"><b>${signed(p.pnlPct || 0, 1)}%</b>${p.priceSrc === 'tape' ? ' ⚡' : ''} <span class="small mono">${signed((p.valueSol ?? p.solIn) - p.solIn, 4)}</span></span></div>
-      <div class="small muted">Mise ${sol(p.solIn, 3)} · Valeur ${sol(p.valueSol ?? p.solIn, 4)} · depuis ${ago(Date.now() - p.openedAt)}${p.tp1Done ? ' · TP1 ✓' : ''}</div>
-      <div class="small muted">${p.plan ? `Le bot vise +${p.plan.tp2Pct}% · stop −${p.plan.stopPct}% · ` : ''}Touche pour le graphique</div>
+      <div class="small muted">Mise ${sol(p.solIn, 3)} · Valeur ${sol(p.valueSol ?? p.solIn, 4)} · depuis ${ago(Date.now() - p.openedAt)}${p.xDone ? '' : p.tp1Done ? ' · TP1 ✓' : ''}</div>
+      <div class="small muted">${aimText(p, settings) ? `Le bot ${aimText(p, settings)} · ` : ''}${p.plan ? `stop −${p.plan.stopPct}% · ` : ''}Touche pour le graphique</div>
     </div>`).join('') : '<p class="muted small">Aucune position.</p>';
   document.querySelectorAll('[data-pos]').forEach(el => el.onclick = () => showPosition(el.dataset.pos));
   updateCockpit(engine, settings, { btc });

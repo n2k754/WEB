@@ -4,7 +4,7 @@ import { marketCheck, exitDecision } from '../src/risk.js';
 import { planTrade } from '../src/plan.js';
 import { isNewer } from '../src/version.js';
 import { DEFAULTS as CFG, loadSettings } from '../src/config.js';
-const DEFAULTS = { ...CFG, quickProfitPct: 0 };   // sorties classiques du plan (boucle de profit : dernier test)
+const DEFAULTS = { ...CFG, quickProfitPct: 0, sellAtX: '' };   // sorties classiques du plan (boucle de profit : dernier test)
 
 const now = 1_800_000_000_000;
 const pair = (o = {}) => ({
@@ -89,7 +89,7 @@ test('réglages migrés sans écraser les choix de l’utilisateur (plus de snip
 
 test('boucle de profit : tout vendu dès +20 % (au moins 1,2 × le stop), le stop reste actif', async () => {
   const { exitDecision } = await import('../src/risk.js');
-  const { DEFAULTS } = await import('../src/config.js');
+  const DEFAULTS = { ...(await import('../src/config.js')).DEFAULTS, sellAtX: '' };
   const plan = { ok: true, stopPct: 15, tp1Pct: 40, tp2Pct: 120, trailActPct: 30, trailPct: 15, maxHoldMin: 60 };
   const pos = p => ({ entryPrice: 1, peakPrice: 1, openedAt: Date.now(), plan: p, tp1Done: false });
   const pair = { liquidity: {}, txns: { m5: { buys: 50, sells: 10 } } };

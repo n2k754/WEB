@@ -140,6 +140,28 @@ export async function onchainCheck(rpc, pair, s) {
  * Décision de sortie pour une position. Pur : ne fait que lire l'état.
  * Retourne null (garder) ou { pct, reason, urgent }.
  */
+/**
+ * Paliers de vente en multiplicateur (« 2,3,10 » → [2, 3, 10]). Vide → pas de paliers (boucle +X % / cibles du plan).
+ * Séparateurs : virgule, espace, point-virgule, « / ». Décimales avec un point (1.5).
+ */
+export function ladderOf(s) {
+  const raw = s?.sellAtX;
+  const list = (Array.isArray(raw) ? raw : String(raw ?? '').split(/[\s,;/|]+/))
+    .map(v => parseFloat(String(v).replace(/^x/i, ''))).filter(v => Number.isFinite(v) && v > 1.05 && v <= 1000);
+  return [...new Set(list)].sort((a, b) => a - b).slice(0, 6);
+}
+
+/**
+ * Part de la position de départ vendue en cumulé une fois le palier i atteint.
+ * 1er palier : de quoi récupérer la mise (x2 → 50 %, x3 → 33 %), le reste se répartit, dernier palier : tout.
+ */
+export function ladderCum(L, i) {
+  if (i >= L.length - 1) return 1;
+  const first = Math.min(0.75, Math.max(0.25, 1 / L[0]));
+  return first + (1 - first) * (i / (L.length - 1));
+}
+const xFmt = m => 'x' + (Math.round(m * 100) / 100).toString().replace('.', ',');
+
 export function exitDecision(pos, pair, price, s, now = Date.now()) {
   const pnl = (price / pos.entryPrice - 1) * 100;
   const fromPeak = (1 - price / pos.peakPrice) * 100;
@@ -169,26 +191,41 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
   const stopLoss = x ? x.stopPct : s.stopLossPct;
   const tp1 = x ? x.tp1Pct : s.tp1Pct;
   const tp2 = x ? x.tp2Pct : s.tp2Pct;
-  const trailAct = x ? x.trailActPct : s.trailingActivatePct;
-  const trail = x ? x.trailPct : s.trailingPct;
+  const XL = ladderOf(s), xDone = pos.xDone || 0;
+  // Paliers : on laisse plus de marge au trailing pour que le token puisse atteindre x2, puis le reste « gratuit » court vers x10.
+  const trailAct = XL.length ? Math.max(x ? x.trailActPct : s.trailingActivatePct, (XL[0] - 1) * 40) : (x ? x.trailActPct : s.trailingActivatePct);
+  const trail0 = x ? x.trailPct : s.trailingPct;
+  const trail = XL.length ? Math.max(trail0, xDone ? 35 : 25) : trail0;
   const heldMin = (now - pos.openedAt) / 60000;
 
-  // 2. Stop loss (remonté au prix d'entrée une fois le TP1 encaissé : on ne perd plus sur ce trade)
-  if (x && pos.tp1Done && pnl <= 0) return { pct: 100, reason: `stop remonté à l'entrée (${pnl.toFixed(1)}%)` };
+  // 2. Stop loss (remonté au prix d'entrée une fois le TP1 / 1er palier encaissé : on ne perd plus sur ce trade)
+  if ((x || XL.length) && pos.tp1Done && pnl <= 0) return { pct: 100, reason: `stop remonté à l'entrée (${pnl.toFixed(1)}%)` };
   if (pnl <= -stopLoss) return { pct: 100, reason: `stop loss ${pnl.toFixed(1)}%` };
+  // 2 ter. Paliers en multiplicateur (x2, x3, x10…) : vente automatique à chaque palier, tout est vendu au dernier.
+  if (XL.length) {
+    const mult = price / pos.entryPrice;
+    let j = -1;
+    for (let i = xDone; i < XL.length; i++) if (mult >= XL[i]) j = i;
+    if (j >= 0) {
+      const before = xDone ? ladderCum(XL, xDone - 1) : 0, after = ladderCum(XL, j);
+      const pct = after >= 1 ? 100 : Math.round(((after - before) / (1 - before)) * 100);
+      const what = pct >= 100 ? 'tout vendu' : `${pct} % vendus${xDone === 0 ? ', ta mise est récupérée' : ''}, le reste vise ${xFmt(XL[j + 1])}`;
+      return { pct, reason: `${xFmt(XL[j])} atteint (${xFmt(mult)}, +${pnl.toFixed(0)}%) : ${what}`, profit: true, xStep: j + 1 };
+    }
+  }
   // 2 bis. Boucle de profit : dès que le trade est assez en bénéfice, tout est vendu et le bot repart chercher le suivant.
   //        Seuil = quickProfitPct, mais au moins 1,2 × le stop du trade (on vise toujours à gagner plus qu'on ne risque).
   const qp = Number(s.quickProfitPct) || 0;
   const qTarget = qp > 0 ? Math.max(qp, stopLoss * 1.2) : 0;
-  if (qTarget > 0 && pnl >= qTarget) return { pct: 100, reason: `profit pris +${pnl.toFixed(1)}% (objectif +${Math.round(qTarget)}%) : tout vendu`, profit: true };
+  if (!XL.length && qTarget > 0 && pnl >= qTarget) return { pct: 100, reason: `profit pris +${pnl.toFixed(1)}% (objectif +${Math.round(qTarget)}%) : tout vendu`, profit: true };
   // 3. Take profits
-  if (pnl >= tp2) return { pct: 100, reason: `cible atteinte +${pnl.toFixed(1)}%` };
-  if (!pos.tp1Done && pnl >= tp1) return { pct: s.tp1SellPct, reason: `TP1 +${pnl.toFixed(1)}%`, tp1: true };
+  if (!XL.length && pnl >= tp2) return { pct: 100, reason: `cible atteinte +${pnl.toFixed(1)}%` };
+  if (!XL.length && !pos.tp1Done && pnl >= tp1) return { pct: s.tp1SellPct, reason: `TP1 +${pnl.toFixed(1)}%`, tp1: true };
   // 4. Trailing stop
   if (peakPnl >= trailAct && fromPeak >= trail)
     return { pct: 100, reason: `trailing (-${fromPeak.toFixed(1)}% du plus haut, pnl ${pnl.toFixed(1)}%)` };
   // 5. Le bot juge que l'élan est retombé alors que la position est gagnante
-  if (x && pnl >= 5 && sells >= 12 && sells > buys * 1.3)
+  if (x && !xDone && pnl >= 5 && sells >= 12 && sells > buys * 1.3)
     return { pct: 100, reason: `élan retombé ${sells}V/${buys}A (pnl ${pnl.toFixed(1)}%)` };
   // 5 bis. Bénéfice encaissé quand X en parle beaucoup moins (posts qui citent le token, si une clé X est fournie)
   const X = L?.social?.x;
@@ -200,7 +237,7 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
     return { pct: 100, reason: `stagnation (${pnl.toFixed(1)}% après ${Math.round(heldMin)} min)` };
   // 7. Durée max (prolongée tant que le token reste fort)
   const strong = x && pnl > 10 && fromPeak < 8 && buys > sells;
-  const holdLimit = (x ? x.maxHoldMin : s.maxHoldMin) * (strong ? 1.6 : 1);
+  const holdLimit = (x ? x.maxHoldMin : s.maxHoldMin) * (strong ? 1.6 : 1) * (xDone ? 3 : 1);   // après un palier : le reste a le temps de viser x10
   if (heldMin >= holdLimit) return { pct: 100, reason: `durée max (${pnl.toFixed(1)}%)` };
   return null;
 }

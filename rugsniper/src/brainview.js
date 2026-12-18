@@ -2,9 +2,17 @@
 // Couleurs : vert = prometteur / acheté, ambre = en observation, rouge = danger, gris = écarté, rose = position ouverte.
 // Toucher un neurone ouvre sa fiche (pourquoi le bot l'achète ou non, liens pump.fun / Padre / DexScreener).
 import { perfStats } from './perf.js';
+import { ladderOf } from './risk.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sgn = (x, d = 1) => `${x >= 0 ? '+' : ''}${(x || 0).toFixed(d)}`;
+const xs = m => 'x' + String(m).replace('.', ',');
+/** Prochain objectif de vente d'une position : palier x2/x3/x10 ou cible du plan. */
+export function aimText(p, settings) {
+  const L = ladderOf(settings);
+  if (L.length) { const done = p.xDone || 0, nx = L[done]; return (done ? L.slice(0, done).map(m => xs(m) + ' ✓').join(' ') + ' · ' : '') + (nx ? `vise ${xs(nx)}` : ''); }
+  return p.plan ? `vise +${p.plan.tp2Pct} %` : '';
+}
 const CAT = { pos: '#ff3ea5', go: '#2bf5a0', wait: '#ffb547', risk: '#ff4d5e', no: '#5b5f7a' };
 const STAGES = {
   'acheté': ['go', 'Acheté par le bot.'],
@@ -171,7 +179,7 @@ export function mountBrain(root, ctx, actions) {
     const why = (r?.reasons || []).slice(0, 6).map(x => `<li class="ok">${esc(x)}</li>`).join('') + (r?.fails || []).slice(0, 6).map(x => `<li class="ko">${esc(x)}</li>`).join('');
     const html = `
       <p class="small" style="color:${CAT[n.cat]}"><b>${p ? `Position ouverte : ${sgn(n.pnl)} %` : esc(n.txt || '')}</b></p>
-      ${p ? `<p class="small muted">Mise ${p.solIn.toFixed(3)} SOL · valeur ${(p.valueSol ?? p.solIn).toFixed(4)} SOL${p.plan ? ` · vise +${p.plan.tp2Pct} % · stop −${p.plan.stopPct} %` : ''}</p>` : ''}
+      ${p ? `<p class="small muted">Mise ${p.solIn.toFixed(3)} SOL · valeur ${(p.valueSol ?? p.solIn).toFixed(4)} SOL${aimText(p, settings) ? ` · ${aimText(p, settings)}` : ''}${p.plan ? ` · stop −${p.plan.stopPct} %` : ''}</p>` : ''}
       ${r ? `<p class="small muted">Note ${r.score}/100${pair?.marketCap ? ` · capitalisation $${Math.round(pair.marketCap).toLocaleString('fr-FR')}` : ''}${r.ageMin != null ? ` · ${Math.round(r.ageMin)} min` : ''}</p>` : ''}
       ${why ? `<ul class="bv-why">${why}</ul>` : ''}
       ${links(p?.mint || r?.mint)}
@@ -206,8 +214,8 @@ export function mountBrain(root, ctx, actions) {
     $('#bvHead').innerHTML = engine.running
       ? `Le cerveau analyse <b>${engine.watch.size}</b> memecoins en même temps · <b style="color:${CAT.go}">${k('go')}</b> prometteurs · <b style="color:${CAT.pos}">${engine.positions.length}</b>/${engine.maxSlots()} positions${pumpStatus ? ` · pump.fun ${esc(pumpStatus)}` : ''}`
       : `Le cerveau est en pause.${engine.positions.length ? ' Les positions ouvertes restent surveillées.' : ''} Appuie sur Démarrer.`;
-    const qp = Number(settings.quickProfitPct) || 0;
-    if (engine.running) $('#bvHead').innerHTML += `<br><span class="small">🔁 Boucle : il achète jusqu’à ${engine.maxSlots()} memecoins en même temps, revend chacun ${qp > 0 ? `dès +${qp} % de profit` : 'à sa cible'} (ou au stop), puis en rachète un autre, tant que tu ne l’arrêtes pas. ${P.n ? `Trades bouclés : <b>${P.n}</b> dont <b style="color:${CAT.go}">${P.wins}</b> en profit.` : ''}</span>`;
+    const qp = Number(settings.quickProfitPct) || 0, XL = ladderOf(settings);
+    if (engine.running) $('#bvHead').innerHTML += `<br><span class="small">🔁 Boucle : il achète jusqu’à ${engine.maxSlots()} memecoins en même temps, revend chacun ${XL.length ? `automatiquement à ${XL.map(xs).join(', ')} (à ${xs(XL[0])} il récupère ta mise, tout est vendu à ${xs(XL.at(-1))})` : qp > 0 ? `dès +${qp} % de profit` : 'à sa cible'} (ou au stop / stop suiveur), puis en rachète un autre, tant que tu ne l’arrêtes pas. ${P.n ? `Trades bouclés : <b>${P.n}</b> dont <b style="color:${CAT.go}">${P.wins}</b> en profit.` : ''}</span>`;
     $('#bvLegend').innerHTML = [['pos', 'position'], ['go', 'prometteur'], ['wait', 'observation'], ['risk', 'danger'], ['no', 'écarté']]
       .map(([c, l]) => `<span><i style="background:${CAT[c]}"></i>${l} ${c === 'pos' ? engine.positions.length : k(c)}</span>`).join('');
     const tb = $('#bvToggle');
@@ -226,7 +234,7 @@ export function mountBrain(root, ctx, actions) {
     const eqNow = engine.equityNow?.() ?? tot, pctMax = Number(settings.maxTradePct) || 10;
     $('#bvPos').innerHTML = `<div class="bv-lbl">POSITIONS OUVERTES ${engine.positions.length}/${engine.maxSlots()}</div>`
       + (eqNow > 0 ? `<p class="small muted" style="margin:0 0 6px">Mise max par trade : <b style="color:#fff">${(eqNow * pctMax / 100).toFixed(3)} SOL</b> (${pctMax} % du capital). Le bot mise 40 à 100 % de ce plafond selon la qualité du token.</p>` : '') + (engine.positions.map(p => `
-      <div class="bv-row" data-bvpos="${esc(p.mint)}"><b>${esc(p.sym)}</b><span class="muted small">${p.solIn.toFixed(3)} SOL${p.plan ? ` · vise +${p.plan.tp2Pct} %` : ''}</span>
+      <div class="bv-row" data-bvpos="${esc(p.mint)}"><b>${esc(p.sym)}</b><span class="muted small">${p.solIn.toFixed(3)} SOL${aimText(p, settings) ? ` · ${aimText(p, settings)}` : ''}</span>
       <b class="${(p.pnlPct || 0) >= 0 ? 'pos' : 'neg'}">${sgn(p.pnlPct || 0)} %</b></div>`).join('') || '<p class="small muted">Aucune position. Le bot achète seulement quand le gain possible vaut le risque et les frais.</p>');
     root.querySelectorAll('[data-bvpos]').forEach(el => el.onclick = () => { const n = nodes.get(el.dataset.bvpos); if (n) detail(n); });
     // pourquoi il n'achète pas
