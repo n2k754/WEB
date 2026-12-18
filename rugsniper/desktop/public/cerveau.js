@@ -98,12 +98,12 @@ function buildNodes() {
   if (isCrypto(m)) {
     const held = new Set(S.positions.map(p => p.mint));
     const rad = new Map(S.radar.map(r => [r.mint, r]));
-    for (const p of S.positions) out.push({ id: p.mint, label: p.sym, cat: 'pos', score: 100, act: 0.9, pnl: p.pnlPct, p, r: rad.get(p.mint), kind: p.hunt || 'new' });
+    for (const p of S.positions) out.push({ id: p.mint, label: p.sym, cat: 'pos', score: 100, act: 0.9, pnl: p.pnlPct, p, r: rad.get(p.mint), kind: p.hunt === 'launch' ? 'snipe' : p.hunt || 'new', launch: p.hunt === 'launch' });
     for (const r of S.radar) {
       if (held.has(r.mint)) continue;
       let [cat, txt] = STAGES[r.stage] || [/✗|⛔/.test(r.stage) ? 'no' : 'wait', r.stage];
       if (cat !== 'risk' && (r.fails || []).some(f => /créateur a vendu|honeypot|arnaque|rug/i.test(f))) cat = 'risk';
-      out.push({ id: r.mint, label: r.sym, cat, score: r.score || 0, act: Math.min(1, Math.log10((r.vol5 || 0) + 1) / 5), txt, r, kind: r.kind || 'new' });
+      out.push({ id: r.mint, label: r.sym, cat, score: r.score || 0, act: Math.min(1, Math.log10((r.vol5 || 0) + 1) / 5), txt, r, kind: r.kind === 'launch' ? 'snipe' : r.kind || 'new', launch: r.kind === 'launch' });
     }
   } else if (m === 'stocks') {
     const st = S.stocks || {};
@@ -442,6 +442,20 @@ function whyList(ok = [], ko = []) {
   return `<ul class="why">${ok.slice(0, 5).map(x => `<li class="ok">${esc(x)}</li>`).join('')}${ko.slice(0, 5).map(x => `<li class="ko">${esc(x)}</li>`).join('')}</ul>`;
 }
 
+/** Infos X et pump.fun d'un memecoin (compte X, Telegram, site, posts X, créateur, commentaires). */
+function socialBox(so) {
+  if (!so) return '';
+  const m = so.meta, X = so.x, c = so.creator, rows = [];
+  const link = (u, t) => (u && /^https:\/\//.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener">${t} ↗</a>` : '');
+  if (m?.state === 'ok') rows.push([link(m.twitter, 'X'), link(m.telegram, 'Telegram'), link(m.website, 'Site')].filter(Boolean).join(' · ') || '<span class="neg">aucun réseau renseigné</span>');
+  else if (m) rows.push(m.state === 'pending' ? 'infos pump.fun en lecture…' : 'infos pump.fun illisibles');
+  if (X?.n5 != null) rows.push(`X : <b>${X.n5}</b> posts en 5 min <small class="muted">(${X.prev5} les 5 min d’avant, ${X.n15} sur 15 min)</small>`);
+  else if (S.social && !S.social.hasXKey) rows.push('<small class="muted">X : ajoute ta clé API X pour compter les posts qui citent le token</small>');
+  if (c?.state === 'ok') rows.push(`Créateur : ${c.coins24h} autre(s) token(s) en 24 h${c.graduated ? ` · ${c.graduated} réussi(s)` : ''}`);
+  if (so.replies != null) rows.push(`${so.replies} commentaire(s) sur pump.fun`);
+  return rows.length ? `<div class="social"><small class="muted">X et pump.fun</small>${rows.map(x => `<div>${x}</div>`).join('')}</div>` : '';
+}
+
 function renderDetail() {
   const box = $('#detail');
   const n = sel && nodes.get(sel);
@@ -450,7 +464,7 @@ function renderDetail() {
     const r = n.r || {}, p = n.p;
     box.html = `<h3>Neurone sélectionné</h3>
       <h2>${esc(n.label)}</h2><div class="muted">${esc(r.name || p?.name || '')} · ${esc(r.chain || p?.chain || 'solana')}${r.theme || p?.theme ? ` · ${esc(r.theme || p.theme)}` : ''}</div>
-      <div style="margin-top:6px;font-size:13px">${n.kind === 'trend' ? '🔥 <b>Tendance</b> : memecoin déjà établi qui repart (volume qui accélère)' : n.kind === 'snipe' ? '🎯 <b>Sniping</b> : jugé sur le flux pump.fun en direct, dès ses premières secondes' : '🍼 <b>Tout juste sorti</b> : premières minutes'}${r.age != null && r.age < 3 && n.kind === 'snipe' ? ` · ${Math.round(r.age * 60)} s` : r.age != null ? ` · ${r.age >= 2880 ? `${Math.round(r.age / 1440)} j` : r.age >= 120 ? `${Math.round(r.age / 60)} h` : `${Math.round(r.age)} min`}` : ''}</div>
+      <div style="margin-top:6px;font-size:13px">${n.kind === 'trend' ? '🔥 <b>Tendance</b> : memecoin déjà établi qui repart (volume qui accélère)' : n.kind === 'snipe' ? (n.launch ? '🚀 <b>Sniping au lancement</b> : jugé dès ses premières secondes sur ses infos pump.fun (X, Telegram, site, créateur)' : '🎯 <b>Sniping</b> : jugé sur le flux pump.fun en direct, dès ses premières secondes') : '🍼 <b>Tout juste sorti</b> : premières minutes'}${r.age != null && r.age < 3 && n.kind === 'snipe' ? ` · ${Math.round(r.age * 60)} s` : r.age != null ? ` · ${r.age >= 2880 ? `${Math.round(r.age / 1440)} j` : r.age >= 120 ? `${Math.round(r.age / 60)} h` : `${Math.round(r.age)} min`}` : ''}</div>
       ${verdict(n)}
       ${p ? '' : scoreBar(n)}
       <div class="facts">${p ? `
@@ -463,6 +477,7 @@ function renderDetail() {
         <div><small>Échangé (5 min)</small><b>${usd(r.vol5)}</b></div>
         <div><small>Prix (5 min)</small><b class="${cls(r.ch5)}">${r.ch5 == null ? '—' : `${sgn(r.ch5, 1)} %`}</b></div>`}
       </div>
+      ${socialBox(r.social || p?.social)}
       ${whyList(r.reasons, r.fails)}
       <div class="btns">
         ${p ? `<button class="btn sell" data-sell="${esc(p.id)}">Vendre maintenant</button>` : ''}
@@ -531,7 +546,7 @@ function render() {
     mode = live ? 'ARGENT RÉEL' : 'SIMULATION · argent fictif';
     const nT = all.filter(n => n.kind === 'trend').length, nS = all.filter(n => n.kind === 'snipe').length;
     head = on ? `Le cerveau analyse ${all.length} ${mk.what} en direct : ${nS} en sniping (premières secondes), ${all.length - nT - nS} tout juste sortis, ${nT} en tendance.` : 'Le cerveau est en pause : il n’achète rien.';
-    sub = on ? `<b>${k('go')}</b> prometteurs · <b>${k('wait')}</b> en observation · <b>${S.positions.length}</b> position${S.positions.length > 1 ? 's' : ''} ouverte${S.positions.length > 1 ? 's' : ''}. ${S.settings.snipeOn !== false && S.settings.snipeOnly !== false ? `🎯 100 % sniping pump.fun : il achète dans les premières secondes si le lancement est sain, et vend tout à ×${S.settings.snipeTargetX || 2} (plus tôt en cas de danger).` : S.settings.selective !== false ? 'Mode très sélectif : il n’achète que les meilleurs, dès les premières secondes sur pump.fun.' : 'Il achète et revend seul selon tes règles.'}`
+    sub = on ? `<b>${k('go')}</b> prometteurs · <b>${k('wait')}</b> en observation · <b>${S.positions.length}</b> position${S.positions.length > 1 ? 's' : ''} ouverte${S.positions.length > 1 ? 's' : ''}. ${S.settings.snipeOn !== false && S.settings.snipeOnly !== false ? `🎯 100 % sniping pump.fun : il achète dès le lancement si le token est sain (créateur, achats groupés, compte X, infos pump.fun), et vend tout à ×${S.settings.snipeTargetX || 2}, ou plus tôt pour garder le bénéfice quand l’élan retombe sur pump.fun ou sur X.` : S.settings.selective !== false ? 'Mode très sélectif : il n’achète que les meilleurs, dès les premières secondes sur pump.fun.' : 'Il achète et revend seul selon tes règles.'}`
       : `Appuie sur Démarrer pour qu’il cherche des ${mk.what} à acheter.${S.positions.length ? ' Les positions ouvertes restent surveillées et seront vendues selon les règles.' : ''}`;
     const solPx = S.sol?.at(-1)?.[1];
     kpis = [['Argent disponible', `${fmt(S.balance, 3)} SOL`, solPx ? `≈ ${usd(S.balance * solPx)}` : ''],
@@ -591,7 +606,13 @@ const WHY = [
   [/SOL achetés/, 'pas assez de volume'],
   [/ventes \d+% des achats/, 'trop de vendeurs face aux acheteurs'],
   [/^courbe \d+%/, 'trop tard : déjà bien monté'],
-  [/note sniping/, 'pas assez prometteur'],
+  [/note sniping|note lancement/, 'pas assez prometteur'],
+  [/aucun compte X/, 'lancement sans compte X'],
+  [/infos pump\.fun du token (illisibles|.*en cours)/, 'infos pump.fun pas encore lues'],
+  [/réseau\(x\) renseigné/, 'lancement sans réseaux sociaux'],
+  [/créateur en série/, 'créateur qui lance des tokens à la chaîne'],
+  [/acheteur\(s\) au lancement|SOL achetés au lancement/, 'pas assez d’acheteurs au lancement'],
+  [/^lancé il y a/, 'trop jeune pour juger (quelques secondes)'],
   [/vol5m|vs l'heure/, 'pas assez de volume'],
   [/achats\/5m/, 'pas assez d’acheteurs'],
   [/ratio A\/V/, 'trop de vendeurs face aux acheteurs'],
@@ -653,6 +674,7 @@ function renderWhy(m) {
     ${S.usdScale?.f && Math.abs(S.usdScale.f - 1) > 0.05 ? `<p class="muted" style="font-size:12px;margin:8px 0 0">SOL à ${fmt(S.usdScale.sol, 0)} $ : seuils en dollars ajustés ×${fmt(S.usdScale.f, 2)}.</p>` : ''}
     ${top.length ? `<p style="font-size:13px;margin:10px 0 4px"><b>Ce qui écarte les memecoins en ce moment :</b></p><ul class="whylist">${top.map(([f, n]) => `<li>${esc(f)} <small class="muted">${Math.round(n / total * 100)} %</small></li>`).join('')}</ul>` : ''}
     ${near.length ? `<p style="font-size:13px;margin:10px 0 4px"><b>Presque achetés :</b></p><ul class="whylist">${near.map(r => `<li><b>${esc(r.sym)}</b> (note ${r.score}) — il manque : ${esc([...new Set(r.fails.map(whyOf))].join(', '))}</li>`).join('')}</ul>` : ''}
+    ${S.social && S.settings.snipeOn !== false ? `<p class="muted" style="font-size:12px;margin:8px 0 0">Infos X : <b>${esc(S.social.hasXKey ? S.social.x || '—' : 'pas de clé (vue experte → Clé X)')}</b> · API pump.fun : ${esc(S.social.pumpApi || '—')}${S.settings.snipeLaunch !== false ? ' · 🚀 sniping au lancement activé' : ''}</p>` : ''}
     ${sel && !problems.length ? `<button class="btn" data-selective="0" style="width:100%;margin-top:10px">Assouplir : désactiver le mode très sélectif</button><p class="muted" style="font-size:12px;margin:6px 0 0">Plus d’achats, mais des achats moins sûrs. Teste d’abord en simulation.</p>` : ''}`;
 }
 

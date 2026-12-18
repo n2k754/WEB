@@ -60,6 +60,12 @@ function alpacaKeys() {
   if (process.env.APCA_API_KEY_ID && process.env.APCA_API_SECRET_KEY) return { keyId: process.env.APCA_API_KEY_ID, secret: process.env.APCA_API_SECRET_KEY };
   try { return JSON.parse(readFileSync(ALPACA, 'utf8')); } catch { return null; }
 }
+// Clé de l'API X (Bearer token) : sur ce PC seulement (dossier data, ou variable X_BEARER_TOKEN). Jamais renvoyée au navigateur.
+const XAPI = join(DATA, 'xapi.json');
+function xKey() {
+  if (process.env.X_BEARER_TOKEN) return process.env.X_BEARER_TOKEN.trim();
+  try { return JSON.parse(readFileSync(XAPI, 'utf8')).token || null; } catch { return null; }
+}
 const logKey = e => `${e.svc}|${e.level}|${String(e.msg).replace(/[\d.,]+/g, '#')}`;
 function addLog(msg, level = 'info', svc = 'bot') {
   const e = typeof msg === 'object' ? msg : { t: Date.now(), msg, level, svc };
@@ -98,6 +104,7 @@ function buildEngine() {
       extraTokens: () => (settings.pumpLive ? feeds.extraTokens() : new Map()),
       scoreBoost: pair => (settings.useNarratives ? narrativeBoost(pair, feeds.narratives, settings.narrativeMaxBonus) : null),
       pump: feeds.pump, // prix pump.fun trade par trade : achats sur rafale, sorties instantanées, créateur qui vend
+      xToken: xKey,     // API X : posts qui citent le token (achat et revente)
     },
   });
   if (wasRunning) engine.start().catch(e => addLog(e.message, 'err'));
@@ -193,11 +200,12 @@ function snapshot() {
     dayPnl: engine.state.dayPnl || 0,
     equity: series.equity.slice(-720),
     sol: series.sol.slice(-360),
-    positions: engine.positions.map(p => ({ id: p.id, sym: p.sym, name: p.name, mint: p.mint, url: p.url, chain: p.chain, pairAddress: p.pairAddress, solIn: p.solIn, solOut: p.solOut, valueSol: p.valueSol, pnlPct: p.pnlPct, openedAt: p.openedAt, tp1Done: p.tp1Done, theme: p.theme, priceSrc: p.priceSrc, hunt: p.hunt || 'new' })),
+    positions: engine.positions.map(p => ({ id: p.id, sym: p.sym, name: p.name, mint: p.mint, url: p.url, chain: p.chain, pairAddress: p.pairAddress, solIn: p.solIn, solOut: p.solOut, valueSol: p.valueSol, pnlPct: p.pnlPct, openedAt: p.openedAt, tp1Done: p.tp1Done, theme: p.theme, priceSrc: p.priceSrc, hunt: p.hunt || 'new', social: engine.social?.snap(p.mint) || null })),
     trades: engine.state.trades.filter(t => t.mode === settings.mode).slice(0, 60).map(t => ({ sym: t.sym, pnlSol: t.pnlSol, x: t.solOut / t.solIn, openedAt: t.openedAt, closedAt: t.closedAt, reason: t.closeReason, url: t.url, theme: t.theme })),
     radar: engine.radar.slice(0, 160).map(r => ({
       mint: r.mint, sym: r.pair.baseToken.symbol, name: r.pair.baseToken.name, score: r.score, stage: r.stage, theme: r.theme,
       liq: r.pair.liquidity?.usd || 0, mcap: r.pair.marketCap || r.pair.fdv || 0, vol5: r.pair.volume?.m5 || 0, ch5: r.pair.priceChange?.m5 ?? null,
+      social: r.pair.live?.social || null,
       src: r.src, kind: r.kind || 'new', age: r.ageMin ?? null, dex: r.pair.dexId, chain: r.pair.chainId || 'solana', pairAddress: r.pair.pairAddress, reasons: r.reasons, fails: r.fails, url: r.pair.url, t: r.t, ta: r.ta || null,
     })),
     flow: flow.slice(0, 60),
@@ -219,6 +227,7 @@ function snapshot() {
     wallet: { exists: !!w, pubkey: w?.pubkey || null, unlocked: !!keypair, remembered: existsSync(KEEP) },
     market: { id: settings.market, on: marketOn() },
     usdScale: engine.usdScale || null,
+    social: { ...(engine.social?.status || {}), hasXKey: !!xKey(), xOn: settings.xOn !== false, socialOn: settings.socialOn !== false },
     perf: perfStats(engine.state.trades.filter(t => t.mode === settings.mode), settings),
     settings,
     fields: [...DESKTOP_FIELDS, ...FIELDS],
@@ -255,6 +264,15 @@ const actions = {
     const acc = await stocks.broker()?.account().catch(e => { throw new Error(`Clés enregistrées, mais Alpaca refuse : ${e.message}`); });
     return { ok: true, account: acc ? { cash: acc.cash, status: acc.status } : null };
   },
+  async xKey({ token }) {
+    token = String(token || '').trim().replace(/^Bearer\s+/i, '');
+    if (!/^[A-Za-z0-9%_\-.~+/=]{40,}$/.test(token)) throw new Error('Bearer token X invalide (Developer Console X → ton app → Keys and tokens → Bearer Token)');
+    writeFileSync(XAPI, JSON.stringify({ token }), { mode: 0o600 });
+    const r = await engine.social.loadX('So11111111111111111111111111111111111111112', 0);   // un seul appel de vérification (≈ 0,005 $)
+    if (r?.state !== 'ok') throw new Error(`Clé enregistrée, mais X répond : ${engine.social.status.x}`);
+    return { ok: true };
+  },
+  async xForget() { if (existsSync(XAPI)) unlinkSync(XAPI); engine.social.x.clear(); engine.social.status.x = 'pas de clé'; },
   async alpacaForget() { if (existsSync(ALPACA)) unlinkSync(ALPACA); settings.stocksBroker = 'sim'; saveSettings(settings); syncStocks(); },
   async stocksMode({ mode, confirm }) {
     if (!['sim', 'alpaca-paper', 'alpaca-live'].includes(mode)) throw new Error('Mode inconnu');

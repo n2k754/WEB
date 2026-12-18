@@ -172,6 +172,39 @@ Limites :
 - des achats du même bloc peuvent arriver avant l'abonnement au token ;
 - aucun filtre n'arrête tous les rugs. Teste en simulation avant de passer en réel.
 
+## Sniping au lancement, infos X et pump.fun, revente dès qu'il y a du bénéfice
+
+**Au lancement (2 à 20 s après la création, `snipeLaunch`).** Il n'y a pas encore de foule à mesurer. Le bot juge donc ce que le créateur a préparé, à partir des infos du token sur pump.fun (fichier IPFS lu à la création, plusieurs passerelles en même temps) :
+- un **compte X** renseigné (obligatoire par défaut, `snipeLaunchNeedX`), plus Telegram, site et description ;
+- le créateur garde peu de l'offre et n'a pas fait d'achats groupés dans les 2 premières secondes ;
+- au moins 2 vrais acheteurs (hors créateur), 0,3 SOL d'achats et pas de ventes ;
+- le créateur n'est pas un **lanceur en série** : 3 autres tokens ou plus en 24 h, il est refusé (2 en mode sélectif) ;
+- note de lancement d'au moins 60 (70 en mode sélectif).
+
+Si le lancement ne passe pas, le token reste suivi et peut encore être acheté par le sniping classique quand la foule arrive.
+
+**Infos X (option, clé à toi).** Vue experte → bouton **Clé X** : colle le *Bearer Token* d'une app créée sur console.x.com. La clé reste sur ton PC (`data/xapi.json`, ou la variable `X_BEARER_TOKEN`) et n'est envoyée qu'à X. Le bot compte alors, minute par minute, les posts qui citent l'adresse du token :
+- buzz qui monte : bonus à l'achat ;
+- buzz qui retombe (moins de la moitié des 5 min d'avant) alors que la position est en bénéfice : revente.
+
+L'API X est **payante à l'usage**, environ 0,005 $ par appel. Les appels sont plafonnés à 60 par heure (`xMaxPerHour`), soit 0,30 $/h au plus. Sans clé, le bot utilise seulement les infos pump.fun.
+
+**API du site pump.fun (`pumpApi`).** Elle sert pour les autres tokens du créateur et les commentaires. Elle n'est **pas officielle** : si elle change ou refuse, le bot continue sans elle, ce n'est jamais une raison de refuser un token.
+
+**Revente dès qu'il y a du bénéfice** (en plus de « tout vendu à ×2 ») :
+- **bénéfice verrouillé** : passé +25 %, la position est vendue si elle retombe à +6 %, donc frais couverts ;
+- **bénéfice encaissé** : à partir de +15 %, tout est vendu dès que l'élan se retourne, c'est-à-dire :
+  - plus aucun achat depuis 8 s ;
+  - les ventes dépassent les achats sur 20 s ;
+  - ou X en parle beaucoup moins.
+
+Dans la vue cerveau, la fiche d'un memecoin montre ses liens X, Telegram et site, les posts X, le créateur et les commentaires pump.fun. Un token jugé au lancement est marqué 🚀 dans sa fiche.
+
+Limites :
+- un compte X renseigné ne prouve rien : un escroc peut mettre le lien d'un compte connu ;
+- quelques secondes après le lancement, presque personne n'a encore posté l'adresse sur X ;
+- acheter au lancement est le moment le plus risqué : la plupart des tokens pump.fun ne décollent jamais.
+
 ## pump.fun en temps réel (achat et vente réactifs)
 
 Le bot suit les memecoins pump.fun **trade par trade** (WebSocket PumpPortal), sans attendre DexScreener :

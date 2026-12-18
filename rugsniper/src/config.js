@@ -118,6 +118,26 @@ export const DEFAULTS = {
   snipeMaxHoldMin: 8,         // exception : durée max d'un snipe
   snipeMaxChasePct: 15,       // prix monté de plus de 15 % pendant les vérifications : pas d'achat
   snipeDeadSec: 20,           // plus aucun achat depuis 20 s : sortie
+  // Sniping AU LANCEMENT (2 à 20 s après la création) sur les infos pump.fun du token, et ventes dès que le bénéfice est menacé
+  snipeLaunch: true,
+  snipeLaunchMinSec: 2,       // secondes de flux minimum (pour voir les achats groupés du créateur)
+  snipeLaunchMaxSec: 20,      // au-delà : sniping classique (foule mesurée sur 60 s)
+  snipeLaunchMinBuyers: 2,    // acheteurs réels (hors créateur) déjà présents
+  snipeLaunchMinBuySol: 0.3,
+  snipeLaunchNeedX: true,     // compte X obligatoire dans les infos pump.fun du token
+  snipeLaunchMinSocials: 1,
+  snipeLaunchMinScore: 60,
+  snipeMaxCreatorCoins: 3,    // créateur qui a lancé 3 autres tokens ou plus en 24 h : refusé (API pump.fun)
+  snipeLockActPct: 25,        // passé +25 %…
+  snipeLockPct: 6,            // …vendu s'il retombe à +6 % (frais couverts) : un gain ne redevient pas une perte
+  snipeMinProfitPct: 15,      // en bénéfice d'au moins 15 %, vendu dès que l'élan se retourne (pump.fun ou X)
+  snipeFadeSec: 8,            // …plus aucun achat depuis 8 s
+  // Infos X et pump.fun
+  socialOn: true,             // lire les infos pump.fun du token (X, Telegram, site) à sa création
+  pumpApi: true,              // API du site pump.fun (non officielle) : créateur en série, commentaires
+  xOn: true,                  // API X (clé à ajouter sur le PC, payante à l'usage) : posts qui citent le token
+  xMaxPerHour: 60,            // plafond d'appels X par heure (≈ 0,005 $ l'appel)
+  xHoldSec: 60,               // position ouverte : posts X relus toutes les 60 s
   snipeRugcheck: false,       // attendre RugCheck avant un snipe (plus lent ; il ne sait presque rien d'un token de quelques secondes)
 
   // --- Chasse : tous les memecoins Solana ---
@@ -286,6 +306,18 @@ export const FIELDS = [
     ['snipeMaxHoldMin', 'Exception : durée max (min)', 'num'],
     ['snipeDeadSec', 'Exception : vendre si plus d’achat depuis (s)', 'num'],
     ['snipeRugcheck', 'Snipe : attendre RugCheck (plus lent)', 'bool'],
+    ['snipeLaunch', 'Sniper dès le lancement (2–20 s) sur les infos pump.fun', 'bool'],
+    ['snipeLaunchNeedX', 'Lancement : compte X obligatoire', 'bool'],
+    ['snipeLaunchMinBuyers', 'Lancement : acheteurs min', 'num'],
+    ['snipeLaunchMinScore', 'Lancement : note min', 'num'],
+    ['snipeMaxCreatorCoins', 'Refuser un créateur qui a lancé N tokens en 24 h', 'num'],
+    ['snipeLockActPct', 'Bénéfice verrouillé à partir de (+%)', 'num'],
+    ['snipeLockPct', '…vendu s’il retombe à (+%)', 'num'],
+    ['snipeMinProfitPct', 'Vendre si l’élan se retourne, dès (+%)', 'num'],
+    ['socialOn', 'Lire les infos pump.fun (X, Telegram, site)', 'bool'],
+    ['pumpApi', 'API pump.fun (créateur en série, commentaires)', 'bool'],
+    ['xOn', 'Utiliser l’API X (clé sur ce PC)', 'bool'],
+    ['xMaxPerHour', 'API X : appels max par heure', 'num'],
   ]],
   ['Chasse : tous les memecoins Solana', [
     ['huntNew', 'Sniping : tokens tout juste sortis', 'bool'],

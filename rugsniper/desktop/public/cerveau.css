@@ -140,3 +140,5 @@ main { max-width: 1500px; margin: 0 auto; padding: 18px 22px 40px; display: grid
 /* « Pourquoi il n'achète pas ? » */
 .whylist { margin: 4px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.45; }
 .whylist li { margin: 2px 0; }
+.social { margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--line, #2a2f45); border-radius: 10px; font-size: 13px; line-height: 1.5; }
+.social a { color: var(--violet, #a78bfa); }

@@ -86,7 +86,7 @@ export class PumpFeed {
       this.tokens.set(m.mint, { t: now, handed: false, src: 'pump.fun live' });
       this.status.total++;
       this.times.push(now);
-      const T = this.track(m.mint, now, { name: m.name, symbol: m.symbol, dev: m.traderPublicKey, devTokens: Number(m.initialBuy) || 0, created: now, curve: m.bondingCurveKey, seenAtCreate: true });
+      const T = this.track(m.mint, now, { name: m.name, symbol: m.symbol, dev: m.traderPublicKey, devTokens: Number(m.initialBuy) || 0, created: now, curve: m.bondingCurveKey, uri: m.uri, seenAtCreate: true });
       this.price(T, m);
       if (Number(m.solAmount) > 0) T.trades.push({ t: now, b: true, sol: Number(m.solAmount), p: T.price, who: m.traderPublicKey });
       const n = this.subscribedCount();

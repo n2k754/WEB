@@ -483,6 +483,14 @@ $('#stMode').onclick = e => {
   }
   act('stocksMode', { mode: m }, m === 'sim' ? 'Actions US : simulation' : 'Actions US : compte papier Alpaca');
 };
+$('#btnX').onclick = () => S && dialog(`<h3>CLÉ DE L’API X (TWITTER)</h3>
+  <p class="muted" style="font-size:12px">Avec cette clé, le bot compte minute par minute les posts X qui citent l’adresse de chaque memecoin : bonus à l’achat quand le buzz monte, revente du bénéfice quand il retombe. Sans clé, il utilise seulement les infos pump.fun (compte X, Telegram, site, créateur).</p>
+  <p class="muted" style="font-size:12px"><b>L’API X est payante à l’usage</b> (crédits achetés sur console.x.com, ≈ 0,005 $ par appel). Le bot fait au plus <b>${esc(S.settings.xMaxPerHour ?? 60)} appels par heure</b> (réglage « API X : appels max par heure »). Crée une app sur console.x.com → Keys and tokens → <b>Bearer Token</b>. La clé reste sur ce PC (dossier data) et n’est envoyée qu’à X ; valider fait 1 appel de vérification.</p>
+  <p style="font-size:12px">État : <b>${esc(S.social?.x || '—')}</b>${S.social?.hasXKey ? ` · ${esc(S.social.xCallsHour ?? 0)} appel(s) la dernière heure` : ''} · API pump.fun : ${esc(S.social?.pumpApi || '—')}</p>
+  <label class="f"><span>Bearer Token</span><input type="password" name="token" autocomplete="off" required></label>
+  ${S.social?.hasXKey ? '<p class="muted" style="font-size:12px">Une clé est déjà enregistrée : en valider une nouvelle la remplace. <a href="#" id="xForget">Effacer la clé</a></p>' : ''}`,
+fd => act('xKey', { token: fd.get('token') }, 'Clé X enregistrée et vérifiée'));
+document.addEventListener('click', e => { if (e.target.id === 'xForget') { e.preventDefault(); if (confirm('Effacer la clé X de ce PC ?')) act('xForget', {}, 'Clé X effacée').then(() => $('#dlg').close()); } });
 $('#stKeys').onclick = () => S && dialog(`<h3>CLÉS ALPACA</h3>
   <p class="muted" style="font-size:12px">Crée un compte gratuit sur alpaca.markets, puis dans le tableau de bord <b>Paper Trading</b> → API Keys → Generate. Les clés restent sur ce PC (dossier data) et ne sont jamais affichées ni envoyées ailleurs qu’à Alpaca. Pour le réel, il faut les clés du compte réel.</p>
   <label class="f"><span>API Key ID</span><input type="text" name="keyId" autocomplete="off" required></label>

@@ -4,7 +4,8 @@ import { brainContext, decide, featOf } from './brain.js';
 import { riskGate } from './riskgate.js';
 import { selectiveView, isSelective, SELECTIVE_DEV_SELL_PCT } from './selective.js';
 import { usdFactor, scaledView } from './usdscale.js';
-import { inSnipeWindow, snipeCheck, snipePlan, snipeSafety } from './snipe.js';
+import { inSnipeWindow, snipeCheck, snipePlan, snipeSafety, inLaunchWindow, launchCheck } from './snipe.js';
+import { Socials } from './socials.js';
 import { qualityCheck } from './quality.js';
 import { recordSample, timingDecision } from './timing.js';
 import { evmSafetyCheck } from './evm.js';
@@ -38,6 +39,17 @@ export function loadState() {
   return st;
 }
 
+/** Résumé lisible des infos X et pump.fun d'un token. */
+export function socialText(so) {
+  const m = so?.meta, X = so?.x, c = so?.creator, out = [];
+  if (m?.state === 'ok') out.push([m.twitter && 'compte X', m.telegram && 'Telegram', m.website && 'site'].filter(Boolean).join(' + ') || 'aucun réseau renseigné');
+  else if (m) out.push(m.state === 'pending' ? 'infos pump.fun en lecture' : 'infos pump.fun illisibles');
+  if (X?.n5 != null) out.push(`X : ${X.n5} posts en 5 min (${X.prev5} avant)`);
+  if (c?.state === 'ok') out.push(`créateur : ${c.coins24h} autre(s) token(s) en 24 h${c.graduated ? `, ${c.graduated} réussi(s)` : ''}`);
+  if (so?.replies != null) out.push(`${so.replies} commentaire(s) pump.fun`);
+  return out.join(' · ') || '—';
+}
+
 // Créateur d'un token pump.fun qui vend : au-delà de ces parts de ses tokens, plus d'achat / sortie immédiate.
 export const DEV_SELL_BLOCK_PCT = 10;
 export const DEV_SELL_EXIT_PCT = 20;
@@ -47,11 +59,14 @@ export class Engine {
    * hooks (optionnels, utilisés par la version PC) :
    *  - extraTokens() → Map(mint → source) : flux supplémentaires Solana (ex. pump.fun en direct) ;
    *  - scoreBoost(pair, m) → { bonus, tags, theme } : bonus de narrative/actualité ;
-   *  - pump : PumpFeed (flux pump.fun trade par trade) → prix en direct, sortie à chaque trade, créateur qui vend.
+   *  - pump : PumpFeed (flux pump.fun trade par trade) → prix en direct, sortie à chaque trade, créateur qui vend ;
+   *  - xToken() : clé de l'API X (PC seulement) ; social : Socials déjà créé (tests).
    */
   constructor({ settings, signer, onUpdate, onLog, onTrade, onAlert, hooks = {} }) {
     this.hooks = hooks;
     this.pump = hooks.pump || null;
+    this.social = hooks.social || new Socials({ settings: () => this.s, xToken: hooks.xToken || (() => null) });   // infos X et pump.fun
+    this.launchTimers = new Set();
     this.stats = { analyzed: 0, checked: 0, rejected: 0, bought: 0, scanMs: 0, checkMs: 0 };
     this.s = selectiveView(settings); // mode très sélectif : seuils plus exigeants par-dessus tes réglages
     configureJupiter(settings);
@@ -101,6 +116,8 @@ export class Engine {
     this.timers = {};
     for (const t of this.pumpTimers.values()) clearTimeout(t);
     this.pumpTimers.clear();
+    for (const t of this.launchTimers) clearTimeout(t);
+    this.launchTimers.clear();
     clearTimeout(this.fastUi);
     if (this.pump && this.pumpPrev) Object.assign(this.pump, this.pumpPrev);
   }
@@ -204,18 +221,58 @@ export class Engine {
   // ------------------------------------------------------------------ pump.fun en temps réel
   bindPump() {
     const f = this.pump;
-    this.pumpPrev = { onTick: f.onTick, onDevSell: f.onDevSell, onActivity: f.onActivity }; // rendus au flux par dispose()
+    this.pumpPrev = { onTick: f.onTick, onDevSell: f.onDevSell, onActivity: f.onActivity, onCreate: f.onCreate }; // rendus au flux par dispose()
     const chain = (prev, fn) => (...a) => { try { prev?.(...a); } finally { if (this.alive) fn(...a); } };
     f.onTick = chain(f.onTick, mint => this.fastTick(mint));
     f.onDevSell = chain(f.onDevSell, (mint, T) => this.devSold(mint, T));
     f.onActivity = chain(f.onActivity, mint => this.poke(mint));
+    f.onCreate = chain(f.onCreate, m => this.born(m));
     for (const p of this.positions) f.hold(p.mint);
   }
 
   /** Paire calculée en direct depuis les trades pump.fun (null si coupé, migré ou inconnu). */
   tapePair(mint, sol, maxIdleMs) {
     if (!this.pump || this.s.pumpTape === false || this.s.pumpLive === false || !(sol > 0) || this.pump.status.state !== 'connecté') return null; // flux coupé : DexScreener
-    return this.pump.pairOf(mint, sol, Date.now(), maxIdleMs);
+    return this.withSocial(this.pump.pairOf(mint, sol, Date.now(), maxIdleMs), mint);
+  }
+
+  /**
+   * Ajoute à la paire en direct les infos X et pump.fun du token (pair.live.social).
+   * Position ouverte : posts X relus toutes les xHoldSec et commentaires pump.fun (pour décider la revente).
+   * Token en sniping prometteur (compte X + début de foule) : posts X lus une fois par minute (pour le bonus d'achat).
+   */
+  withSocial(pair, mint, held = false) {
+    if (!pair?.live || !this.social || this.s.socialOn === false) return pair;
+    held ||= this.positions.some(p => p.mint === mint);
+    const dev = this.pump?.tape.get(mint)?.dev;
+    const S = pair.live.snipe;
+    const meta = this.social.meta.get(mint);
+    const promising = !held && S && S.ageSec <= (Number(this.s.snipeMaxAgeSec) || 180) && meta?.twitter && S.buyers60 >= Math.max(2, (Number(this.s.snipeMinBuyers) || 8) / 2) && S.sellPct < 60;
+    pair.live.social = this.social.snap(mint, { dev, x: held || !!promising, xMaxAgeMs: held ? (Number(this.s.xHoldSec) || 60) * 1000 : 60_000, pump: held });
+    return pair;
+  }
+
+  /**
+   * Création d'un token pump.fun : ses infos (X, Telegram, site, créateur) sont lues tout de suite, et le token est
+   * analysé dès qu'il a quelques secondes de flux, puis dès que ses infos arrivent (sniping au lancement).
+   */
+  born(m) {
+    if (!this.running || this.s.snipeOn === false || !m?.mint || this.blacklist.has(m.mint)) return;
+    const mint = m.mint;
+    const asks = this.s.socialOn !== false ? this.social?.request(mint, { uri: m.uri, dev: m.traderPublicKey }) : null;
+    if (this.s.snipeLaunch === false || this.s.pumpLive === false || this.s.pumpTape === false) return;
+    if (!this.watch.has(mint)) this.watch.set(mint, { src: 'pump.fun lancement', chain: 'solana', firstSeen: Date.now(), nextCheck: 0, seenAt: Date.now() });
+    const look = () => {
+      const w = this.watch.get(mint);
+      if (!this.running || !w || this.analyzing.has(mint) || this.opening.has(mint) || this.busy.has(mint) || this.positions.some(p => p.mint === mint)) return;
+      w.nextCheck = 0;
+      this.wake('scan');
+    };
+    const at = ms => { const t = setTimeout(() => { this.launchTimers.delete(t); look(); }, ms); t?.unref?.(); this.launchTimers.add(t); };
+    const first = Math.max(0.5, Number(this.s.snipeLaunchMinSec) || 2) * 1000;
+    at(first + 50);
+    at(first + 1500);
+    if (asks) Promise.allSettled(asks).then(() => { if (this.alive) look(); });
   }
 
   /** Créateur qui vend : seuil de blocage (mode sélectif : la moindre vente). */
@@ -251,7 +308,7 @@ export class Engine {
       const pos = this.positions.find(p => p.mint === mint);
       if (!pos || this.busy.has(mint)) return;
       if (!(this.solLast > 0)) { solUsd().then(v => { this.solLast = v; }).catch(() => {}); return; }
-      const pair = this.pump.pairOf(mint, this.solLast, Date.now(), 10 * 60_000);
+      const pair = this.withSocial(this.pump.pairOf(mint, this.solLast, Date.now(), 10 * 60_000), mint, true);
       if (!pair || (this.s.pumpTape === false && !this.devExitNeeded(pair))) return;
       const ex = this.evalPos(pos, pair, priceInSol(pair, this.solLast));
       if (ex) ex.finally(() => this.onUpdate());
@@ -431,7 +488,8 @@ export class Engine {
       if (!trendMode && s.huntNew === false && ageNow <= s.ageMaxMin) { w.nextCheck = now + 60_000; continue; }
       const snipeMode = !trendMode && inSnipeWindow(pair, s);   // premières minutes, flux pump.fun en direct : sniping
       if (snipeOnly && !snipeMode) { w.nextCheck = now + 60_000; continue; }   // 100 % sniping : le reste n'est pas acheté
-      const m0 = trendMode ? trendCheck(pair, sx, now) : snipeMode ? snipeCheck(pair, s) : { ...marketCheck(pair, sx, now), kind: 'new' };
+      let m0 = trendMode ? trendCheck(pair, sx, now) : snipeMode ? snipeCheck(pair, s) : { ...marketCheck(pair, sx, now), kind: 'new' };
+      if (snipeMode && !m0.pass && inLaunchWindow(pair, s)) m0 = launchCheck(pair, s);   // toutes premières secondes : décision sur les infos du lancement
       if (s.pumpOnly !== false && (pair.chainId || 'solana') === 'solana' && !isPumpToken(mint, pair.dexId)) { m0.pass = false; m0.fails.push('pas un memecoin pump.fun'); }
       else if ((pair.live?.devSoldPct ?? 0) >= this.devBlockPct()) { m0.pass = false; m0.fails.push(`le créateur a vendu ${pair.live.devSoldPct}% de ses tokens`); }
       else if (s.rugEarlyExit !== false && ((pair.live?.bigSell30 ?? 0) >= (Number(s.rugWhaleSellPct) || 12) || (pair.live?.netOut30 ?? 0) >= (Number(s.rugNetOutPct) || 20))) { m0.pass = false; m0.fails.push(`on vide la réserve (gros vendeur ${pair.live.bigSell30}%, sortie nette ${pair.live.netOut30}% en 30 s)`); }
@@ -567,7 +625,9 @@ export class Engine {
     const gate = this.checkGate();
     if (!gate.pass) { this.pushRadar({ mint, pair, src: c.src, ...m, fails: [...m.fails, ...gate.blocks], stage: 'garde-fou ⛔' }); return; }
     const S = pair.live.snipe;
-    m.checks = [{ k: 'Sniping', ok: true, txt: `${S.ageSec} s · ${S.buyers60} acheteurs et ${S.buySol60} SOL en 60 s · ventes ${S.sellPct}% · plus gros acheteur ${S.topBuyerPct}% · créateur ${S.devPct}% · courbe ${pair.live.curvePct}%` }];
+    m.checks = [{ k: m.kind === 'launch' ? 'Lancement' : 'Sniping', ok: true, txt: `${S.ageSec} s · ${S.buyers60} acheteurs et ${S.buySol60} SOL en 60 s · ventes ${S.sellPct}% · plus gros acheteur ${S.topBuyerPct}% · créateur ${S.devPct}% · courbe ${pair.live.curvePct}%` }];
+    const so = pair.live.social;
+    if (so) m.checks.push({ k: 'X / pump.fun', ok: true, txt: socialText(so) });
     this.analyzing.add(mint);
     this.analyzingKeys.set(mint, { chain: 'solana', key: `solana:${String(pair.baseToken.symbol).toLowerCase()}` });
     this.tryEnter({ ...c, plan: snipePlan(this.s), snipe: true }, solUsdPrice)

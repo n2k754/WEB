@@ -204,6 +204,8 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
  * Exceptions :
  *  - danger → vendre AVANT la cible : stop, plus personne n'achète, durée max (les alarmes de rug passent avant, plus haut) ;
  *  - gain qui fond → vendre avant la cible : la position a dépassé +trailAct % puis perd trail % depuis son plus haut ;
+ *  - bénéfice → le garder : passé +lockAct %, revendu s'il retombe à +lock % ; en bénéfice (≥ minProfit %), revendu dès que
+ *    l'élan se retourne sur pump.fun (plus d'achat, ventes > achats sur 20 s) ou que les posts X qui citent le token chutent ;
  *  - ça monte encore fort au moment de la cible → vendre (100 − moonbag) % et garder un petit reste,
  *    revendu au premier recul de moonTrail %, à moonMaxX ou si plus personne n'achète.
  */
@@ -227,6 +229,18 @@ export function snipeExit(pos, L, { pnl, fromPeak, peakPnl, heldMin }, s) {
     return { pct: 100, reason: `×${(1 + pnl / 100).toFixed(2)} atteint : tout vendu (+${pnl.toFixed(0)}%)` };
   }
   if (pnl <= -P.stopPct) return { pct: 100, reason: `stop ${pnl.toFixed(1)}%` };
+  const sgn = v => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
+  // Bénéfice verrouillé : passé +lockAct %, la position ne doit plus repasser sous +lock % (frais couverts)
+  if (P.lockActPct > 0 && peakPnl >= P.lockActPct && pnl <= (P.lockPct ?? 6)) return { pct: 100, reason: `bénéfice verrouillé : vendu à ${sgn(pnl)} (plus haut +${peakPnl.toFixed(0)}%)` };
+  // Bénéfice encaissé dès que l'élan se retourne (pump.fun en direct) ou que X en parle beaucoup moins
+  const minP = P.minProfitPct ?? Infinity;
+  if (pnl >= minP && S) {
+    if (S.lastBuySec >= (P.fadeSec || 8)) return { pct: 100, reason: `bénéfice encaissé ${sgn(pnl)} : plus d'achat depuis ${S.lastBuySec} s` };
+    if ((S.sellPct20 ?? 0) >= 100) return { pct: 100, reason: `bénéfice encaissé ${sgn(pnl)} : les ventes dépassent les achats (${S.sellPct20}% en 20 s)` };
+  }
+  const X = L?.social?.x;
+  if (pnl >= minP && P.xExit !== false && X?.n5 != null && X.prev5 >= 3 && X.n5 < X.prev5 * 0.5)
+    return { pct: 100, reason: `bénéfice encaissé ${sgn(pnl)} : X en parle moins (${X.n5} posts en 5 min contre ${X.prev5})` };
   if (peakPnl >= P.trailActPct && fromPeak >= P.trailPct) return { pct: 100, reason: `gains protégés : −${fromPeak.toFixed(1)}% depuis +${peakPnl.toFixed(0)}% (pnl ${pnl >= 0 ? '+' : ''}${pnl.toFixed(1)}%)` };
   if (noBuyers) return { pct: 100, reason: `plus d'acheteurs depuis ${S.lastBuySec} s (${pnl >= 0 ? '+' : ''}${pnl.toFixed(1)}%)` };
   if (heldMin >= P.maxHoldMin) return { pct: 100, reason: `durée max ${P.maxHoldMin} min (${pnl >= 0 ? '+' : ''}${pnl.toFixed(1)}%)` };
