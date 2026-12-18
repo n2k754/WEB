@@ -22,7 +22,7 @@ export function timingDecision(hist, { s, pump = false }, now = Date.now()) {
   const h = hist || [];
   if (h.length < need) return { action: 'wait', adjust: 0, reason: `confirmation ${h.length}/${need}` };
   const last = h[h.length - 1];
-  // pump.fun : prix trade par trade, la confirmation peut être plus courte (sniping)
+  // pump.fun : prix trade par trade, la confirmation peut être plus courte
   if (last.t - h[Math.max(0, h.length - need)].t < (pump ? 1200 : 2500) && h.length < need + 1) return { action: 'wait', adjust: 0, reason: 'confirmation en cours' };
 
   const recent = h.filter(x => now - x.t <= 60_000);

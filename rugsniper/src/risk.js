@@ -43,7 +43,7 @@ export function marketCheck(pair, s, now = Date.now()) {
   if (ch5 > 100) score -= 10;
   const liqRatio = isPumpCurve(pair) ? 0.15 : (liq || 0) / Math.max(1, mcap);
   score += clamp(liqRatio * 50, 0, 10);                     // liquidité vs mcap
-  score += ageMin <= 5 ? 10 : ageMin <= 15 ? 6 : ageMin <= 30 ? 2 : 0; // sniper : plus c'est frais, mieux c'est
+  score += ageMin <= 5 ? 10 : ageMin <= 15 ? 6 : ageMin <= 30 ? 2 : 0; // plus c'est frais, mieux c'est
   score += socials ? clamp(socials * 3, 0, 10) : 0;
 
   return { pass: fails.length === 0, score: Math.round(clamp(score, 0, 100)), reasons, fails, ageMin, mcap, liq, ratio };
@@ -164,9 +164,6 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
     if ((L.netOut30 ?? 0) >= out) return { pct: 100, reason: `ANTI-RUG : ${L.netOut30}% de la réserve sortie en 30 s`, urgent: true };
   }
 
-  // 1 ter. Snipe : tout vendre dès que la mise est multipliée (×2 par défaut), sauf exceptions (voir snipeExit)
-  if (pos.plan?.snipe) return snipeExit(pos, L, { pnl, fromPeak, peakPnl, heldMin: (now - pos.openedAt) / 60000 }, s);
-
   // Plan décidé par le bot à l'entrée (sinon : seuils fixes des Réglages).
   const x = s.autoPrice !== false && pos.plan ? pos.plan : null;
   const stopLoss = x ? x.stopPct : s.stopLossPct;
@@ -188,6 +185,10 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
   // 5. Le bot juge que l'élan est retombé alors que la position est gagnante
   if (x && pnl >= 5 && sells >= 12 && sells > buys * 1.3)
     return { pct: 100, reason: `élan retombé ${sells}V/${buys}A (pnl ${pnl.toFixed(1)}%)` };
+  // 5 bis. Bénéfice encaissé quand X en parle beaucoup moins (posts qui citent le token, si une clé X est fournie)
+  const X = L?.social?.x;
+  if (x && s.xOn !== false && pnl >= (Number(s.xExitMinPct) || 10) && X?.n5 != null && X.prev5 >= 3 && X.n5 < X.prev5 * 0.5)
+    return { pct: 100, reason: `bénéfice encaissé +${pnl.toFixed(1)}% : X en parle moins (${X.n5} posts en 5 min contre ${X.prev5})` };
   // 6. Position qui ne va nulle part : on libère la place pour une meilleure occasion
   const holdLimit0 = x ? x.maxHoldMin : s.maxHoldMin;
   if (x && heldMin >= Math.max(6, holdLimit0 * 0.5) && Math.abs(pnl) <= 4 && peakPnl < 10)
@@ -196,54 +197,6 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
   const strong = x && pnl > 10 && fromPeak < 8 && buys > sells;
   const holdLimit = (x ? x.maxHoldMin : s.maxHoldMin) * (strong ? 1.6 : 1);
   if (heldMin >= holdLimit) return { pct: 100, reason: `durée max (${pnl.toFixed(1)}%)` };
-  return null;
-}
-
-/**
- * Sortie d'un snipe. Règle : TOUT vendre dès que la mise est multipliée (snipeTargetX, ×2 par défaut).
- * Exceptions :
- *  - danger → vendre AVANT la cible : stop, plus personne n'achète, durée max (les alarmes de rug passent avant, plus haut) ;
- *  - gain qui fond → vendre avant la cible : la position a dépassé +trailAct % puis perd trail % depuis son plus haut ;
- *  - bénéfice → le garder : passé +lockAct %, revendu s'il retombe à +lock % ; en bénéfice (≥ minProfit %), revendu dès que
- *    l'élan se retourne sur pump.fun (plus d'achat, ventes > achats sur 20 s) ou que les posts X qui citent le token chutent ;
- *  - ça monte encore fort au moment de la cible → vendre (100 − moonbag) % et garder un petit reste,
- *    revendu au premier recul de moonTrail %, à moonMaxX ou si plus personne n'achète.
- */
-export function snipeExit(pos, L, { pnl, fromPeak, peakPnl, heldMin }, s) {
-  const P = pos.plan, S = L?.snipe;
-  const x = Number(P.targetX) || 2;
-  const dead = Number(s.snipeDeadSec) || 20;
-  const noBuyers = S && S.lastBuySec >= dead;
-  if (pos.tp1Done) {                                   // le petit reste gardé après la cible
-    if (fromPeak >= P.moonTrailPct) return { pct: 100, reason: `reste vendu : −${fromPeak.toFixed(1)}% du plus haut (+${pnl.toFixed(0)}%)` };
-    if (pnl >= (P.moonMaxX - 1) * 100) return { pct: 100, reason: `reste vendu à ×${(1 + pnl / 100).toFixed(1)}` };
-    if (noBuyers) return { pct: 100, reason: `reste vendu : plus d'acheteurs depuis ${S.lastBuySec} s` };
-    if (pnl <= 0) return { pct: 100, reason: `reste vendu au prix d'entrée (${pnl.toFixed(1)}%)` };
-    if (heldMin >= P.maxHoldMin * 2) return { pct: 100, reason: `reste vendu : durée max (+${pnl.toFixed(0)}%)` };
-    return null;
-  }
-  if (pnl >= P.tp2Pct) {
-    const strong = S && S.accel >= 1.5 && S.sellPct < 30 && S.lastBuySec <= 3;
-    const keep = Math.max(0, Math.min(50, Number(P.moonbagPct) || 0));
-    if (strong && keep > 0) return { pct: 100 - keep, reason: `×${x} atteint (+${pnl.toFixed(0)}%) : ${100 - keep}% vendus, ${keep}% gardés car ça monte encore`, tp1: true };
-    return { pct: 100, reason: `×${(1 + pnl / 100).toFixed(2)} atteint : tout vendu (+${pnl.toFixed(0)}%)` };
-  }
-  if (pnl <= -P.stopPct) return { pct: 100, reason: `stop ${pnl.toFixed(1)}%` };
-  const sgn = v => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
-  // Bénéfice verrouillé : passé +lockAct %, la position ne doit plus repasser sous +lock % (frais couverts)
-  if (P.lockActPct > 0 && peakPnl >= P.lockActPct && pnl <= (P.lockPct ?? 6)) return { pct: 100, reason: `bénéfice verrouillé : vendu à ${sgn(pnl)} (plus haut +${peakPnl.toFixed(0)}%)` };
-  // Bénéfice encaissé dès que l'élan se retourne (pump.fun en direct) ou que X en parle beaucoup moins
-  const minP = P.minProfitPct ?? Infinity;
-  if (pnl >= minP && S) {
-    if (S.lastBuySec >= (P.fadeSec || 8)) return { pct: 100, reason: `bénéfice encaissé ${sgn(pnl)} : plus d'achat depuis ${S.lastBuySec} s` };
-    if ((S.sellPct20 ?? 0) >= 100) return { pct: 100, reason: `bénéfice encaissé ${sgn(pnl)} : les ventes dépassent les achats (${S.sellPct20}% en 20 s)` };
-  }
-  const X = L?.social?.x;
-  if (pnl >= minP && P.xExit !== false && X?.n5 != null && X.prev5 >= 3 && X.n5 < X.prev5 * 0.5)
-    return { pct: 100, reason: `bénéfice encaissé ${sgn(pnl)} : X en parle moins (${X.n5} posts en 5 min contre ${X.prev5})` };
-  if (peakPnl >= P.trailActPct && fromPeak >= P.trailPct) return { pct: 100, reason: `gains protégés : −${fromPeak.toFixed(1)}% depuis +${peakPnl.toFixed(0)}% (pnl ${pnl >= 0 ? '+' : ''}${pnl.toFixed(1)}%)` };
-  if (noBuyers) return { pct: 100, reason: `plus d'acheteurs depuis ${S.lastBuySec} s (${pnl >= 0 ? '+' : ''}${pnl.toFixed(1)}%)` };
-  if (heldMin >= P.maxHoldMin) return { pct: 100, reason: `durée max ${P.maxHoldMin} min (${pnl >= 0 ? '+' : ''}${pnl.toFixed(1)}%)` };
   return null;
 }
 

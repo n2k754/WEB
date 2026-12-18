@@ -44,7 +44,7 @@ const { configureRate } = await import('../src/dex.js');
 configureRate({ geckoGapMs: 0 });
 const { DEFAULTS, CHAINS } = await import('../src/config.js');
 const onlySolana = Object.fromEntries(CHAINS.filter(c => c.id !== 'solana').map(c => [`chain_${c.id}`, false]));
-const settings = extra => ({ ...DEFAULTS, snipeOnly: false, ...onlySolana, useRugcheck: false, useGecko: false, maxEntriesPerScan: 10, ...extra });
+const settings = extra => ({ ...DEFAULTS, ...onlySolana, useRugcheck: false, useGecko: false, maxEntriesPerScan: 10, ...extra });
 const tick = () => new Promise(r => setTimeout(r, 30));
 async function run(e, scans) {
   for (let i = 0; i < scans; i++) {

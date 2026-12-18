@@ -11,7 +11,7 @@ const N = 12;
 const mk = i => ({
   chainId: 'solana', dexId: 'pumpswap', pairAddress: `PBP${i}`, url: `https://dexscreener.com/solana/pbp${i}`,
   baseToken: { address: `BP${i}`, symbol: i === 0 ? 'BEST' : `TK${i}`, name: `Token ${i}` }, quoteToken: { address: SOL, symbol: 'SOL' },
-  priceNative: '0.000001', priceUsd: '0.00015', pairCreatedAt: Date.now() - (3 + i) * 60000, marketCap: 25_000 + i * 6_000,
+  priceNative: '0.000001', priceUsd: '0.00015', pairCreatedAt: Date.now() - (4 + i) * 60000, marketCap: 25_000 + i * 6_000,
   liquidity: { usd: 30_000 }, volume: { m5: 20_000 - i * 900 }, txns: { m5: { buys: 150 - i * 8, sells: 40 + i * 3 } },
   priceChange: { m5: 20, h1: 25 }, info: { socials: [{ type: 'twitter' }] },
 });
@@ -33,7 +33,7 @@ const onlySolana = Object.fromEntries(CHAINS.filter(c => c.id !== 'solana').map(
 
 test('25 $ de capital : quelques places, le meilleur token acheté en premier, les moyens écartés, mises rentables', async () => {
   store.clear();
-  const s = { ...DEFAULTS, snipeOnly: false, riskLimits: true, ...onlySolana, paperStartSol: 0.43, useRugcheck: false, useGecko: false, useTA: false, confirmScans: 0, maxEntriesPerScan: 10, brainOn: false, minScore: 40 };
+  const s = { ...DEFAULTS, riskLimits: true, ...onlySolana, paperStartSol: 0.43, useRugcheck: false, useGecko: false, useTA: false, confirmScans: 0, maxEntriesPerScan: 10, brainOn: false, minScore: 40 };
   const e = new Engine({ settings: s });
   // Le bot a déjà vu passer beaucoup de candidats ces dernières minutes (rangs 60 à 89).
   for (let i = 0; i < 30; i++) e.rankBook.add('old' + i, 60 + i, Date.now() - 60_000);

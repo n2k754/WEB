@@ -60,7 +60,7 @@ test('tendances : un memecoin établi qui repart passe, un vieux token sans éla
 
 test('moteur : les tendances sont découvertes en tâche de fond, analysées et achetées', async () => {
   store.clear();
-  const e = new Engine({ settings: { ...DEFAULTS, snipeOnly: false, useRugcheck: false, useTA: false, confirmScans: 0, brainOn: false } });
+  const e = new Engine({ settings: { ...DEFAULTS, useRugcheck: false, useTA: false, confirmScans: 0, brainOn: false } });
   e.running = true;
   try {
     await e.scan();                                   // lance la recherche des tendances (sans l'attendre)
@@ -86,7 +86,7 @@ test('moteur : les tendances sont découvertes en tâche de fond, analysées et 
 
 test('pump.fun seulement : désactivable, et refus expliqué si un token hors pump.fun arrive quand même', async () => {
   store.clear();
-  const e = new Engine({ settings: { ...DEFAULTS, snipeOnly: false, pumpOnly: false, useRugcheck: false, useTA: false, confirmScans: 0, brainOn: false } });
+  const e = new Engine({ settings: { ...DEFAULTS, pumpOnly: false, useRugcheck: false, useTA: false, confirmScans: 0, brainOn: false } });
   e.running = true;
   try {
     await e.scan();
@@ -109,7 +109,7 @@ test('pump.fun seulement : désactivable, et refus expliqué si un token hors pu
 
 test('chasse : sniping désactivable, tendances désactivables', async () => {
   store.clear();
-  const e = new Engine({ settings: { ...DEFAULTS, snipeOnly: false, huntTrend: false } });
+  const e = new Engine({ settings: { ...DEFAULTS, huntTrend: false } });
   e.running = true; gtCalls = 0;
   try {
     await e.scan();

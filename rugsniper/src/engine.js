@@ -4,8 +4,7 @@ import { brainContext, decide, featOf } from './brain.js';
 import { riskGate } from './riskgate.js';
 import { selectiveView, isSelective, SELECTIVE_DEV_SELL_PCT } from './selective.js';
 import { usdFactor, scaledView } from './usdscale.js';
-import { inSnipeWindow, snipeCheck, snipePlan, snipeSafety, inLaunchWindow, launchCheck } from './snipe.js';
-import { Socials } from './socials.js';
+import { Socials, socialAdjust } from './socials.js';
 import { qualityCheck } from './quality.js';
 import { recordSample, timingDecision } from './timing.js';
 import { evmSafetyCheck } from './evm.js';
@@ -66,7 +65,6 @@ export class Engine {
     this.hooks = hooks;
     this.pump = hooks.pump || null;
     this.social = hooks.social || new Socials({ settings: () => this.s, xToken: hooks.xToken || (() => null) });   // infos X et pump.fun
-    this.launchTimers = new Set();
     this.stats = { analyzed: 0, checked: 0, rejected: 0, bought: 0, scanMs: 0, checkMs: 0 };
     this.s = selectiveView(settings); // mode très sélectif : seuils plus exigeants par-dessus tes réglages
     configureJupiter(settings);
@@ -116,8 +114,6 @@ export class Engine {
     this.timers = {};
     for (const t of this.pumpTimers.values()) clearTimeout(t);
     this.pumpTimers.clear();
-    for (const t of this.launchTimers) clearTimeout(t);
-    this.launchTimers.clear();
     clearTimeout(this.fastUi);
     if (this.pump && this.pumpPrev) Object.assign(this.pump, this.pumpPrev);
   }
@@ -221,12 +217,11 @@ export class Engine {
   // ------------------------------------------------------------------ pump.fun en temps réel
   bindPump() {
     const f = this.pump;
-    this.pumpPrev = { onTick: f.onTick, onDevSell: f.onDevSell, onActivity: f.onActivity, onCreate: f.onCreate }; // rendus au flux par dispose()
+    this.pumpPrev = { onTick: f.onTick, onDevSell: f.onDevSell, onActivity: f.onActivity }; // rendus au flux par dispose()
     const chain = (prev, fn) => (...a) => { try { prev?.(...a); } finally { if (this.alive) fn(...a); } };
     f.onTick = chain(f.onTick, mint => this.fastTick(mint));
     f.onDevSell = chain(f.onDevSell, (mint, T) => this.devSold(mint, T));
     f.onActivity = chain(f.onActivity, mint => this.poke(mint));
-    f.onCreate = chain(f.onCreate, m => this.born(m));
     for (const p of this.positions) f.hold(p.mint);
   }
 
@@ -239,48 +234,32 @@ export class Engine {
   /**
    * Ajoute à la paire en direct les infos X et pump.fun du token (pair.live.social).
    * Position ouverte : posts X relus toutes les xHoldSec et commentaires pump.fun (pour décider la revente).
-   * Token en sniping prometteur (compte X + début de foule) : posts X lus une fois par minute (pour le bonus d'achat).
    */
   withSocial(pair, mint, held = false) {
     if (!pair?.live || !this.social || this.s.socialOn === false) return pair;
     held ||= this.positions.some(p => p.mint === mint);
     const dev = this.pump?.tape.get(mint)?.dev;
-    const S = pair.live.snipe;
-    const meta = this.social.meta.get(mint);
-    const promising = !held && S && S.ageSec <= (Number(this.s.snipeMaxAgeSec) || 180) && meta?.twitter && S.buyers60 >= Math.max(2, (Number(this.s.snipeMinBuyers) || 8) / 2) && S.sellPct < 60;
-    pair.live.social = this.social.snap(mint, { dev, x: held || !!promising, xMaxAgeMs: held ? (Number(this.s.xHoldSec) || 60) * 1000 : 60_000, pump: held });
+    pair.live.social = this.social.snap(mint, { dev, x: held, xMaxAgeMs: (Number(this.s.xHoldSec) || 60) * 1000, pump: held });
     return pair;
   }
 
   /**
-   * Création d'un token pump.fun : ses infos (X, Telegram, site, créateur) sont lues tout de suite, et le token est
-   * analysé dès qu'il a quelques secondes de flux, puis dès que ses infos arrivent (sniping au lancement).
+   * Token qui se rapproche d'un achat : ses infos pump.fun (X, Telegram, site, créateur) sont lues une fois,
+   * et les posts X qui le citent sont comptés (au plus une fois par minute, si une clé X est fournie).
    */
-  born(m) {
-    if (!this.running || this.s.snipeOn === false || !m?.mint || this.blacklist.has(m.mint)) return;
-    const mint = m.mint;
-    const asks = this.s.socialOn !== false ? this.social?.request(mint, { uri: m.uri, dev: m.traderPublicKey }) : null;
-    if (this.s.snipeLaunch === false || this.s.pumpLive === false || this.s.pumpTape === false) return;
-    if (!this.watch.has(mint)) this.watch.set(mint, { src: 'pump.fun lancement', chain: 'solana', firstSeen: Date.now(), nextCheck: 0, seenAt: Date.now() });
-    const look = () => {
-      const w = this.watch.get(mint);
-      if (!this.running || !w || this.analyzing.has(mint) || this.opening.has(mint) || this.busy.has(mint) || this.positions.some(p => p.mint === mint)) return;
-      w.nextCheck = 0;
-      this.wake('scan');
-    };
-    const at = ms => { const t = setTimeout(() => { this.launchTimers.delete(t); look(); }, ms); t?.unref?.(); this.launchTimers.add(t); };
-    const first = Math.max(0.5, Number(this.s.snipeLaunchMinSec) || 2) * 1000;
-    at(first + 50);
-    at(first + 1500);
-    if (asks) Promise.allSettled(asks).then(() => { if (this.alive) look(); });
+  lookSocial(mint, near) {
+    if (!this.social || this.s.socialOn === false || !this.pump) return;
+    const T = this.pump.tape.get(mint);
+    if (T) this.social.request(mint, { uri: T.uri, dev: T.dev });
+    if (near) this.social.loadX(mint, 60_000);
   }
 
   /** Créateur qui vend : seuil de blocage (mode sélectif : la moindre vente). */
   devBlockPct() { return isSelective(this.s) ? SELECTIVE_DEV_SELL_PCT : DEV_SELL_BLOCK_PCT; }
 
   /**
-   * Rafale d'achats sur un token pump.fun : analysé tout de suite, sans attendre le prochain cycle.
-   * Sniping : un token qui vient de naître et qui n'est pas encore dans la liste suivie y entre directement.
+   * Rafale d'achats sur un token pump.fun : analysé tout de suite, sans attendre le prochain cycle
+   * (il n'est acheté que s'il a l'âge minimum et passe toute l'analyse).
    */
   poke(mint) {
     if (!this.running || this.s.pumpFastEntry === false || this.s.pumpTape === false) return;
@@ -417,8 +396,7 @@ export class Engine {
     // Découverte espacée (les sources n'émettent pas plus vite) ; l'analyse des tokens suivis, elle, tourne à chaque cycle.
     let tokens = new Map();
     let discoveredNow = false;
-    const snipeOnly = s.snipeOn !== false && s.snipeOnly !== false;   // 100 % sniping : seuls les tokens neufs du flux pump.fun comptent
-    if (!snipeOnly && Date.now() - (this.lastDiscover || 0) >= (Number(s.discoverSec) || 5) * 1000) {
+    if (Date.now() - (this.lastDiscover || 0) >= (Number(s.discoverSec) || 5) * 1000) {
       this.lastDiscover = Date.now();
       discoveredNow = true;
       const r = await discoverTokens({ useGecko: s.useGecko });
@@ -428,7 +406,7 @@ export class Engine {
     }
     // Tendances : memecoins Solana déjà établis qui repartent (une requête toutes les 30 s, en rotation)
     // (en tâche de fond : le cycle d'analyse n'attend jamais GeckoTerminal ; résultats fusionnés au cycle suivant)
-    if (!snipeOnly && s.huntTrend !== false && s.useGecko !== false && !this.trendJob && Date.now() - (this.lastTrend || 0) >= 30_000) {
+    if (s.huntTrend !== false && s.useGecko !== false && !this.trendJob && Date.now() - (this.lastTrend || 0) >= 30_000) {
       this.lastTrend = Date.now();
       this.trendJob = discoverTrends().then(r => { this.trendFound = r; }).catch(() => {}).finally(() => { this.trendJob = null; });
     }
@@ -450,7 +428,7 @@ export class Engine {
     // Purge : tokens neufs après ageMaxMin, tendances quand elles ne sont plus dans les classements, et liste trop longue
     const keepTrend = (Number(s.trendKeepMin) || 30) * 60000;
     for (const [mint, w] of this.watch) {
-      const keepNew = snipeOnly ? ((Number(s.snipeMaxAgeSec) || 180) + 30) * 1000 : (s.ageMaxMin + 5) * 60000;
+      const keepNew = (s.ageMaxMin + 5) * 60000;
       if (w.trend ? now - (w.seenAt || w.firstSeen) > keepTrend : now - w.firstSeen > keepNew) this.watch.delete(mint);
     }
     while (this.watch.size > (Number(s.watchMax) || 300)) this.watch.delete(this.watch.keys().next().value);
@@ -482,18 +460,19 @@ export class Engine {
       const pair = tp && (!dex || dex.dexId === 'pumpfun') ? { ...tp, info: dex?.info || w.dexInfo || {}, pairCreatedAt: w.dexCreated || tp.pairCreatedAt } : dex;
       if (!pair) { w.nextCheck = now + 30_000; continue; }
       recordSample(w, pair, now);
-      // Deux chasses : sniping des tokens tout juste sortis, et tendances (tokens établis qui repartent)
+      // Deux chasses : tokens récents qui décollent, et tendances (tokens établis qui repartent)
       const ageNow = pair.pairCreatedAt ? (now - pair.pairCreatedAt) / 60000 : 0;
       const trendMode = ageNow > s.ageMaxMin && s.huntTrend !== false;
       if (!trendMode && s.huntNew === false && ageNow <= s.ageMaxMin) { w.nextCheck = now + 60_000; continue; }
-      const snipeMode = !trendMode && inSnipeWindow(pair, s);   // premières minutes, flux pump.fun en direct : sniping
-      if (snipeOnly && !snipeMode) { w.nextCheck = now + 60_000; continue; }   // 100 % sniping : le reste n'est pas acheté
-      let m0 = trendMode ? trendCheck(pair, sx, now) : snipeMode ? snipeCheck(pair, s) : { ...marketCheck(pair, sx, now), kind: 'new' };
-      if (snipeMode && !m0.pass && inLaunchWindow(pair, s)) m0 = launchCheck(pair, s);   // toutes premières secondes : décision sur les infos du lancement
+      const m0 = trendMode ? trendCheck(pair, sx, now) : { ...marketCheck(pair, sx, now), kind: 'new' };
       if (s.pumpOnly !== false && (pair.chainId || 'solana') === 'solana' && !isPumpToken(mint, pair.dexId)) { m0.pass = false; m0.fails.push('pas un memecoin pump.fun'); }
       else if ((pair.live?.devSoldPct ?? 0) >= this.devBlockPct()) { m0.pass = false; m0.fails.push(`le créateur a vendu ${pair.live.devSoldPct}% de ses tokens`); }
       else if (s.rugEarlyExit !== false && ((pair.live?.bigSell30 ?? 0) >= (Number(s.rugWhaleSellPct) || 12) || (pair.live?.netOut30 ?? 0) >= (Number(s.rugNetOutPct) || 20))) { m0.pass = false; m0.fails.push(`on vide la réserve (gros vendeur ${pair.live.bigSell30}%, sortie nette ${pair.live.netOut30}% en 30 s)`); }
       else if (pair.live) m0.reasons.push(`pump.fun en direct (${pair.live.buyers5} acheteurs/5 min, courbe ${pair.live.curvePct}%)`);
+      if (pair.live) {   // infos X et pump.fun : lues pour les tokens proches d'un achat, puis bonus / refus (créateur en série)
+        this.lookSocial(mint, m0.pass || m0.fails.length <= 1);
+        socialAdjust(m0, pair.live.social, s);
+      }
       const boost = this.hooks.scoreBoost?.(pair, m0); // narratives/actualité (PC)
       if (boost?.bonus) { m0.score = Math.min(100, m0.score + boost.bonus); m0.reasons.push(...boost.tags); }
       if (boost) m0.theme = boost.theme;
@@ -503,14 +482,7 @@ export class Engine {
       this.pushRadar({ mint, pair, src: w.src, ...m0, stage: live ? 'simulation seulement' : m0.pass ? 'candidat' : 'filtré' });
       if (m0.pass) passed++;
       if (live) { w.nextCheck = now + 60_000; continue; }
-      // Sniping : décision sur le flux en direct, achat immédiat (pas de bougies ni de confirmation à attendre)
-      if (snipeMode) {
-        if (!m0.pass) { this.funnel.filtered++; w.nextCheck = now + 1_000; continue; }
-        this.snipe({ mint, pair, m: m0, src: w.src }, sol);
-        w.nextCheck = now + 3_000;
-        continue;
-      }
-      const retryIn = pair.live ? 1_500 : trendMode ? 5_000 : m0.ageMin <= 10 ? 8_000 : 20_000; // flux en direct : revu souvent, sans coût réseau // sniper : les tokens très jeunes sont revus plus souvent
+      const retryIn = pair.live ? 1_500 : trendMode ? 5_000 : m0.ageMin <= 10 ? 8_000 : 20_000; // flux en direct : revu souvent, sans coût réseau ; les tokens jeunes sont revus plus souvent
       if (!m0.pass) { this.funnel.filtered++; w.nextCheck = now + retryIn; continue; }
       // 1) qualité : volume truqué, liquidité ridicule, pump déjà fait, vendeurs dominants
       const q = qualityCheck(pair, m0, sx);
@@ -614,27 +586,6 @@ export class Engine {
     }
   }
 
-  /** Lance l'achat d'un snipe (même chemin que les autres achats : places, solde, prix frais, mise), sans attendre le cycle. */
-  snipe(c, solUsdPrice) {
-    const { mint, pair, m } = c;
-    if (!this.running || this.positions.some(p => p.mint === mint) || this.analyzing.has(mint) || this.opening.has(mint) || this.busy.has(mint)) return;
-    if (this.positions.length + this.opening.size + this.analyzing.size >= this.maxSlots()) {
-      this.pushRadar({ mint, pair, src: c.src, ...m, fails: [...m.fails, 'toutes les places sont prises'], stage: 'candidat' });
-      return;
-    }
-    const gate = this.checkGate();
-    if (!gate.pass) { this.pushRadar({ mint, pair, src: c.src, ...m, fails: [...m.fails, ...gate.blocks], stage: 'garde-fou ⛔' }); return; }
-    const S = pair.live.snipe;
-    m.checks = [{ k: m.kind === 'launch' ? 'Lancement' : 'Sniping', ok: true, txt: `${S.ageSec} s · ${S.buyers60} acheteurs et ${S.buySol60} SOL en 60 s · ventes ${S.sellPct}% · plus gros acheteur ${S.topBuyerPct}% · créateur ${S.devPct}% · courbe ${pair.live.curvePct}%` }];
-    const so = pair.live.social;
-    if (so) m.checks.push({ k: 'X / pump.fun', ok: true, txt: socialText(so) });
-    this.analyzing.add(mint);
-    this.analyzingKeys.set(mint, { chain: 'solana', key: `solana:${String(pair.baseToken.symbol).toLowerCase()}` });
-    this.tryEnter({ ...c, plan: snipePlan(this.s), snipe: true }, solUsdPrice)
-      .catch(e => this.log(`Snipe ${pair.baseToken.symbol} : ${e.message}`, 'err'))
-      .finally(() => { this.analyzing.delete(mint); this.analyzingKeys.delete(mint); this.onUpdate(); });
-  }
-
   /** Garde-fou de risque : PASS/BLOCK avant tout nouvel achat. Prévient (alerte) quand l'état change. */
   checkGate() {
     const invested = this.positions.reduce((a, p) => a + (p.solIn - (p.solOut || 0)), 0) + this.reservedSol;
@@ -699,7 +650,7 @@ export class Engine {
     this.safetyFor(mint, pair).catch(() => {});
   }
 
-  async tryEnter({ mint, pair, m, brain, src, feat, plan: planIn, snipe = false }, solUsdPrice) {
+  async tryEnter({ mint, pair, m, brain, src, feat, plan: planIn }, solUsdPrice) {
     const s = this.s;
     const sym = pair.baseToken.symbol;
     // Le bot décide du prix : gain possible vs risque (calcul local, avant les appels réseau anti-rug).
@@ -716,9 +667,7 @@ export class Engine {
     if (plan) steps.push({ k: 'Gain/risque', ok: true, txt: `${plan.why} · cible +${plan.tp2Pct}% / stop −${plan.stopPct}%` });
     const tAnalysis = Date.now();
     const tc = Date.now();
-    // Snipe : un token sur la courbe pump.fun n'a ni mint ni freeze authority ; ses pièges (créateur, bundle, gros acheteur)
-    // ont déjà été vérifiés sur le flux. On n'attend pas RugCheck, qui ne sait encore rien d'un token de quelques secondes.
-    const sc = snipe && this.s.snipeRugcheck !== true && pair.live?.snipe ? snipeSafety(pair) : await this.safetyFor(mint, pair);
+    const sc = await this.safetyFor(mint, pair);
     this.stats.checked++;
     this.stats.checkMs = Date.now() - tc;
     if (sc.rugcheck) this.log(`${sc.rugcheck.pass ? '✓' : '✗'} ${sym} : ${sc.rugcheck.label}`, sc.rugcheck.pass ? 'ok' : 'warn', 'rug');
@@ -732,12 +681,11 @@ export class Engine {
       return;
     }
     steps.push({ k: 'Anti-rug', ok: true, txt: `${sc.sources.join(' + ') || '—'}${sc.reasons.length ? ` · ${sc.reasons.join(' · ')}` : ''}` });
+    if (pair.live?.social) steps.push({ k: 'X / pump.fun', ok: true, txt: socialText(pair.live.social) });
     // Le prix a pu bouger pendant les vérifications anti-rug : le bot rachète au prix du moment, pas à l'ancien.
     let buyPair = pair;
     let buyPrice = priceInSol(pair, solUsdPrice);
-    // Snipe : solde récent déjà connu (relu après chaque achat et chaque vente) → pas d'aller-retour réseau avant d'acheter.
-    const cached = snipe && this.balance != null && Date.now() - (this.balanceAt || 0) < 20_000;
-    const balP = cached ? Promise.resolve(this.balance) : Promise.resolve(this.trader.balance()); // lecture du solde en parallèle du prix frais
+    const balP = Promise.resolve(this.trader.balance()); // lecture du solde en parallèle du prix frais
     balP.catch(() => {});
     if (plan) {
       const fresh = this.tapePair(mint, solUsdPrice) || await fetchPairs([mint], { ttlMs: 0 }).then(r => r.get(mint)).catch(() => null);
@@ -778,7 +726,7 @@ export class Engine {
     this.opening.add(mint);
     this.reservedSol += size;
     try {
-      this.log(`→ Snipe ${sym} (${pair.chainId || 'solana'}) ${size} SOL [${sizing.why.join(' · ')}] score ${m.score}${brain?.notes?.length ? ` · 🧠 ${brain.notes.join(' · ')}` : ''}${plan ? ` · ${plan.why} · cible +${plan.tp2Pct}% / stop −${plan.stopPct}%` : ''} · anti-rug ${sc.sources.join('+') || '—'} (${[...m.reasons, ...sc.reasons].join(' · ')})`, 'ok');
+      this.log(`→ Achat ${sym} (${pair.chainId || 'solana'}) ${size} SOL [${sizing.why.join(' · ')}] score ${m.score}${brain?.notes?.length ? ` · 🧠 ${brain.notes.join(' · ')}` : ''}${plan ? ` · ${plan.why} · cible +${plan.tp2Pct}% / stop −${plan.stopPct}%` : ''} · anti-rug ${sc.sources.join('+') || '—'} (${[...m.reasons, ...sc.reasons].join(' · ')})`, 'ok');
       this.funnel.bought++;
       await this.openPosition(buyPair, buyPrice, sc.decimals, size, plan, { score: m.score, src: src ?? this.watch.get(mint)?.src, feat });
     } finally {

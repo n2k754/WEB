@@ -72,12 +72,16 @@ test('sans plan (ou « le bot décide » désactivé) : seuils fixes des Réglag
   assert.equal(exitDecision(pos(plan), mk(), 0.81, { ...DEFAULTS, autoPrice: false }, now), null); // stop fixe 25 %
 });
 
-test('réglages migrés vers le sniping sans écraser les choix de l’utilisateur', () => {
+test('réglages migrés sans écraser les choix de l’utilisateur (plus de sniping : 3 min d’historique minimum)', () => {
   const store = new Map();
   globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
   store.set('rs.settings.v1', JSON.stringify({ settingsVersion: 2, scanSec: 10, ageMaxMin: 90, ageMinMin: 1 }));
   const s = loadSettings();
-  assert.equal(s.scanSec, 2); assert.equal(s.ageMinMin, 0);
+  assert.equal(s.scanSec, 2); assert.equal(s.ageMinMin, 3);
+  store.set('rs.settings.v1', JSON.stringify({ settingsVersion: 12, ageMinMin: 5, snipeOn: true, snipeOnly: true }));
+  const s2 = loadSettings();
+  assert.equal(s2.ageMinMin, 5, 'choix de l’utilisateur conservé');
+  assert.equal('snipeOn' in s2 || 'snipeOnly' in s2, false, 'réglages de sniping supprimés');
   assert.equal(s.ageMaxMin, 90); // réglé par l'utilisateur : conservé
   assert.equal(s.autoPrice, true);
 });

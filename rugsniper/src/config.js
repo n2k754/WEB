@@ -18,7 +18,7 @@ export const chainLabel = id => CHAINS.find(c => c.id === id)?.label || id;
 
 export const DEFAULTS = {
   // --- Mode ---
-  settingsVersion: 12,
+  settingsVersion: 13,
   autoStart: true,            // le bot démarre tout seul à l'ouverture de l'app
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
   signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
@@ -37,7 +37,7 @@ export const DEFAULTS = {
   chain_arbitrum: false, chain_polygon: false, chain_avalanche: false, chain_optimism: false,
 
   // --- Cadence ---
-  scanSec: 2,                 // analyse des tokens suivis (sniping : plus c'est rapide, plus on entre tôt)
+  scanSec: 2,                 // analyse des tokens suivis (plus c'est rapide, plus on entre tôt)
   discoverSec: 5,             // recherche de nouveaux tokens (les sources ne publient pas plus vite)
   pollSec: 1,                 // suivi des positions ouvertes (prix en quasi temps réel)
 
@@ -55,7 +55,7 @@ export const DEFAULTS = {
   closeAccounts: true,        // après une vente totale, ferme le compte du token : ~0,002 SOL de dépôt reviennent au wallet
 
   // --- Filtres d'entrée (marché) ---
-  ageMinMin: 0,               // sniper : on accepte les tokens dès leur apparition
+  ageMinMin: 3,               // pas de sniping : un token doit avoir au moins 3 min d'historique avant d'être acheté
   ageMaxMin: 30,              // au-delà, ce n'est plus un lancement
   scaleUsdBySol: true,        // seuils en $ (market cap, liquidité, volume) indexés sur le prix du SOL (référence 150 $)
   mcapMin: 8_000,
@@ -94,54 +94,17 @@ export const DEFAULTS = {
   pumpTrackMin: 20,           // minutes de suivi trade par trade de chaque nouveau token
   pumpTrackMax: 300,          // tokens suivis trade par trade en même temps
 
-  // --- Sniping pump.fun : achat dans les premières minutes, revente avant le rug (voir src/snipe.js) ---
-  snipeOn: true,              // décider sur le flux en direct pendant les premières minutes de chaque token pump.fun
-  snipeMaxAgeSec: 180,        // fenêtre de sniping (s) : au-delà, le token passe par l'analyse classique
-  snipeMinAgeSec: 4,          // quelques secondes de flux avant de juger
-  snipeMinBuyers: 8,          // acheteurs différents sur 60 s
-  snipeMinBuySol: 1.5,        // SOL achetés sur 60 s
-  snipeMaxSellPct: 35,        // ventes ≤ 35 % des achats (en SOL, 60 s)
-  snipeMaxTopBuyerPct: 35,    // un seul portefeuille ≤ 35 % des achats
-  snipeMaxDevPct: 10,         // le créateur détient ≤ 10 % de l'offre
-  snipeMaxBundle: 3,          // portefeuilles qui achètent dans les 2 s après la création (bundle)
-  snipeMaxBundleSol: 3,
-  snipeMaxCurvePct: 50,       // courbe pump.fun remplie à 50 % max (sinon trop tard)
-  snipeMinScore: 60,
-  snipeOnly: true,            // 100 % sniping : le bot n'achète QUE des tokens pump.fun tout neufs (pas de tendances ni d'analyse classique)
-  snipeTargetX: 2,            // tout vendre dès que la mise est multipliée par 2 (sauf exceptions ci-dessous)
-  snipeStopPct: 20,           // exception : stop à −20 %
-  snipeTrailActPct: 50,       // exception : après +50 %, un recul de snipeTrailPct depuis le plus haut fait vendre (gains protégés)
-  snipeTrailPct: 20,
-  snipeMoonbagPct: 20,        // exception : à la cible, si ça monte encore fort, 20 % sont gardés…
-  snipeMoonTrailPct: 15,      // …et revendus au premier recul de 15 %
-  snipeMoonMaxX: 5,           // …ou à ×5
-  snipeMaxHoldMin: 8,         // exception : durée max d'un snipe
-  snipeMaxChasePct: 15,       // prix monté de plus de 15 % pendant les vérifications : pas d'achat
-  snipeDeadSec: 20,           // plus aucun achat depuis 20 s : sortie
-  // Sniping AU LANCEMENT (2 à 20 s après la création) sur les infos pump.fun du token, et ventes dès que le bénéfice est menacé
-  snipeLaunch: true,
-  snipeLaunchMinSec: 2,       // secondes de flux minimum (pour voir les achats groupés du créateur)
-  snipeLaunchMaxSec: 20,      // au-delà : sniping classique (foule mesurée sur 60 s)
-  snipeLaunchMinBuyers: 2,    // acheteurs réels (hors créateur) déjà présents
-  snipeLaunchMinBuySol: 0.3,
-  snipeLaunchNeedX: true,     // compte X obligatoire dans les infos pump.fun du token
-  snipeLaunchMinSocials: 1,
-  snipeLaunchMinScore: 60,
-  snipeMaxCreatorCoins: 3,    // créateur qui a lancé 3 autres tokens ou plus en 24 h : refusé (API pump.fun)
-  snipeLockActPct: 25,        // passé +25 %…
-  snipeLockPct: 6,            // …vendu s'il retombe à +6 % (frais couverts) : un gain ne redevient pas une perte
-  snipeMinProfitPct: 15,      // en bénéfice d'au moins 15 %, vendu dès que l'élan se retourne (pump.fun ou X)
-  snipeFadeSec: 8,            // …plus aucun achat depuis 8 s
   // Infos X et pump.fun
   socialOn: true,             // lire les infos pump.fun du token (X, Telegram, site) à sa création
   pumpApi: true,              // API du site pump.fun (non officielle) : créateur en série, commentaires
   xOn: true,                  // API X (clé à ajouter sur le PC, payante à l'usage) : posts qui citent le token
   xMaxPerHour: 60,            // plafond d'appels X par heure (≈ 0,005 $ l'appel)
   xHoldSec: 60,               // position ouverte : posts X relus toutes les 60 s
-  snipeRugcheck: false,       // attendre RugCheck avant un snipe (plus lent ; il ne sait presque rien d'un token de quelques secondes)
+  xExitMinPct: 10,            // en bénéfice d'au moins 10 %, vendu si les posts X qui citent le token chutent de moitié
+  maxCreatorCoins: 3,         // créateur qui a lancé 3 autres tokens ou plus en 24 h : refusé (API pump.fun)
 
   // --- Chasse : tous les memecoins Solana ---
-  huntNew: true,              // sniping : tokens tout juste sortis (âge ≤ ageMaxMin)
+  huntNew: true,              // tokens récents qui décollent (âge entre ageMinMin et ageMaxMin)
   huntTrend: true,            // tendances : memecoins déjà établis qui repartent (volume qui accélère, acheteurs dominants)
   trendAgeMaxH: 0,            // âge max d'un token « tendance » en heures (0 = aucun : tout memecoin qui repart)
   trendMcapMin: 100_000,
@@ -215,6 +178,7 @@ const MIGRATIONS = {
   10: { maxPositions: [8, 5] },
   11: { maxTradesPerDay: [40, 0], stocksMaxTrades: [3, 0] }, // plus de nombre max de trades par jour
   12: { reserveSol: [0.03, 0.02] }, // petit capital : moins de SOL immobilisé (le dépôt des comptes est récupéré)
+  13: { ageMinMin: [0, 3] },        // plus de sniping : au moins 3 min d'historique avant d'acheter
   9: { chain_base: [true, false], chain_bsc: [true, false], chain_ethereum: [true, false], chain_arbitrum: [true, false],
     chain_polygon: [true, false], chain_avalanche: [true, false], chain_optimism: [true, false], stocksOn: [true, false] },
 };
@@ -228,6 +192,7 @@ export function loadSettings() {
     for (const [k, [oldV, newV]] of Object.entries(MIGRATIONS[v] || {})) if (s[k] === oldV) s[k] = newV;
   }
   s.settingsVersion = DEFAULTS.settingsVersion;
+  for (const k of Object.keys(s)) if (/^snipe/.test(k)) delete s[k];   // sniping retiré
   return s;
 }
 
@@ -286,41 +251,16 @@ export const FIELDS = [
     ['scanBatch', 'Tokens ré-analysés par cycle', 'num'],
     ['pumpLive', 'Flux pump.fun en direct', 'bool'],
   ]],
-  ['Sniping pump.fun (premières minutes)', [
-    ['snipeOn', 'Sniping sur le flux pump.fun en direct', 'bool'],
-    ['snipeOnly', '100 % sniping (rien d’autre n’est acheté)', 'bool'],
-    ['snipeTargetX', 'Tout vendre quand la mise est multipliée par (×)', 'num'],
-    ['snipeMaxAgeSec', 'Fenêtre de sniping (s)', 'num'],
-    ['snipeMinBuyers', 'Acheteurs différents min (60 s)', 'num'],
-    ['snipeMinBuySol', 'SOL achetés min (60 s)', 'num'],
-    ['snipeMaxSellPct', 'Ventes max (% des achats)', 'num'],
-    ['snipeMaxTopBuyerPct', 'Plus gros acheteur max (% des achats)', 'num'],
-    ['snipeMaxDevPct', 'Part du créateur max (% de l’offre)', 'num'],
-    ['snipeMaxBundle', 'Achats groupés au lancement max (portefeuilles)', 'num'],
-    ['snipeMaxCurvePct', 'Courbe remplie max (%)', 'num'],
-    ['snipeMinScore', 'Note sniping min', 'num'],
-    ['snipeStopPct', 'Exception : stop (%)', 'num'],
-    ['snipeTrailActPct', 'Exception : gains protégés à partir de (+%)', 'num'],
-    ['snipeTrailPct', 'Exception : recul depuis le plus haut qui fait vendre (%)', 'num'],
-    ['snipeMoonbagPct', 'Exception : part gardée si ça monte encore à la cible (%)', 'num'],
-    ['snipeMaxHoldMin', 'Exception : durée max (min)', 'num'],
-    ['snipeDeadSec', 'Exception : vendre si plus d’achat depuis (s)', 'num'],
-    ['snipeRugcheck', 'Snipe : attendre RugCheck (plus lent)', 'bool'],
-    ['snipeLaunch', 'Sniper dès le lancement (2–20 s) sur les infos pump.fun', 'bool'],
-    ['snipeLaunchNeedX', 'Lancement : compte X obligatoire', 'bool'],
-    ['snipeLaunchMinBuyers', 'Lancement : acheteurs min', 'num'],
-    ['snipeLaunchMinScore', 'Lancement : note min', 'num'],
-    ['snipeMaxCreatorCoins', 'Refuser un créateur qui a lancé N tokens en 24 h', 'num'],
-    ['snipeLockActPct', 'Bénéfice verrouillé à partir de (+%)', 'num'],
-    ['snipeLockPct', '…vendu s’il retombe à (+%)', 'num'],
-    ['snipeMinProfitPct', 'Vendre si l’élan se retourne, dès (+%)', 'num'],
+  ['Infos X et pump.fun', [
     ['socialOn', 'Lire les infos pump.fun (X, Telegram, site)', 'bool'],
     ['pumpApi', 'API pump.fun (créateur en série, commentaires)', 'bool'],
     ['xOn', 'Utiliser l’API X (clé sur ce PC)', 'bool'],
     ['xMaxPerHour', 'API X : appels max par heure', 'num'],
+    ['xExitMinPct', 'Vendre si X en parle moins, dès (+%)', 'num'],
+    ['maxCreatorCoins', 'Refuser un créateur qui a lancé N tokens en 24 h', 'num'],
   ]],
   ['Chasse : tous les memecoins Solana', [
-    ['huntNew', 'Sniping : tokens tout juste sortis', 'bool'],
+    ['huntNew', 'Tokens récents qui décollent', 'bool'],
     ['huntTrend', 'Tendances : memecoins établis qui repartent', 'bool'],
     ['trendAgeMaxH', 'Tendances : âge max (heures, 0 = aucun)', 'num'],
     ['trendMcapMin', 'Tendances : market cap min ($)', 'num'],
