@@ -163,6 +163,19 @@ Il revend au bon moment selon le plan fixé à l'achat :
 - sortie quand l'élan retombe ;
 - sorties d'urgence anti-rug.
 
+## 🔁 Boucle de profit : plusieurs memecoins en même temps, revendus en bénéfice, en continu
+
+Tant que tu ne l'arrêtes pas, le bot répète la même boucle :
+1. **Il achète plusieurs memecoins en même temps** : jusqu'à 5 positions (`maxPositions`). Toutes les places libres peuvent se remplir dans le même cycle (`maxEntriesPerScan` = 5), les meilleurs candidats d'abord.
+2. **Il revend chacun dès qu'il est assez en profit** : tout est vendu à **+20 %** (`quickProfitPct`). Si le stop du trade est large, l'objectif monte à au moins 1,2 × ce stop (stop à 25 % → objectif +30 %), pour toujours viser plus de gain que de risque.
+3. **Dès qu'une place se libère**, il cherche tout de suite le memecoin suivant.
+
+Le stop et les sorties anti-rug restent actifs. Un bot qui ne vendrait **qu'en profit** garderait les tokens qui s'effondrent jusqu'à zéro : ses places seraient bloquées et la boucle s'arrêterait. Aucun bot ne peut garantir que chaque trade finit en profit.
+
+`quickProfitPct` = 0 revient aux sorties du plan : TP1 partiel, cible, suiveur.
+
+**Sur Mac**, la boucle tourne tant que la fenêtre du bot est ouverte : le Mac ne se met pas en veille. En cas d'erreur imprévue, le bot redémarre tout seul en 5 s et reprend ses positions. **Sur téléphone**, elle tourne tant que l'app est ouverte au premier plan.
+
 ## Infos X et pump.fun
 
 Pour les tokens pump.fun proches d'un achat, le bot lit les infos du token :

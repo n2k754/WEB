@@ -18,7 +18,7 @@ export const chainLabel = id => CHAINS.find(c => c.id === id)?.label || id;
 
 export const DEFAULTS = {
   // --- Mode ---
-  settingsVersion: 14,
+  settingsVersion: 15,
   autoStart: true,            // le bot démarre tout seul à l'ouverture de l'app
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
   signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
@@ -77,7 +77,7 @@ export const DEFAULTS = {
   lossPauseMin: 20,           // durée de cette pause (min)
   maxExposurePct: 70,         // garde-fou : part max du capital engagée en positions
   maxLossTradePct: 4,         // budget de risque : perte max d'un trade (si le stop saute) en % du capital
-  maxEntriesPerScan: 2,       // nouveaux achats max par cycle : il choisit les meilleurs, pas tous
+  maxEntriesPerScan: 5,       // nouveaux achats max par cycle : toutes les places libres peuvent se remplir en même temps (les meilleurs d'abord)
   bestPick: true,             // n'achète que les meilleurs candidats (comparés à ceux des 20 dernières minutes)
   bestPickTop: 50,            // « top X % » exigé quand toutes les places sont libres (plus exigeant quand elles se remplissent)
   autoSlots: true,            // nombre de positions adapté au capital : chaque mise doit rester rentable malgré les frais
@@ -147,6 +147,7 @@ export const DEFAULTS = {
 
   // --- Sorties (utilisées seulement si « Le bot décide des prix » est désactivé) ---
   stopLossPct: 25,
+  quickProfitPct: 20,         // boucle de profit : tout vendre dès +20 % (au moins 1,2 × le stop du trade), puis chercher le suivant. 0 = désactivé
   tp1Pct: 40,
   tp1SellPct: 50,
   tp2Pct: 120,
@@ -180,7 +181,8 @@ const MIGRATIONS = {
   11: { maxTradesPerDay: [40, 0], stocksMaxTrades: [3, 0] }, // plus de nombre max de trades par jour
   12: { reserveSol: [0.03, 0.02] }, // petit capital : moins de SOL immobilisé (le dépôt des comptes est récupéré)
   13: { ageMinMin: [0, 3] },
-  14: { maxTradePct: [25, 10] },     // mises proportionnelles au capital : 10 % max par trade        // plus de sniping : au moins 3 min d'historique avant d'acheter
+  14: { maxTradePct: [25, 10] },     // mises proportionnelles au capital : 10 % max par trade
+  15: { maxEntriesPerScan: [2, 5] }, // plusieurs memecoins achetés en même temps        // plus de sniping : au moins 3 min d'historique avant d'acheter
   9: { chain_base: [true, false], chain_bsc: [true, false], chain_ethereum: [true, false], chain_arbitrum: [true, false],
     chain_polygon: [true, false], chain_avalanche: [true, false], chain_optimism: [true, false], stocksOn: [true, false] },
 };
@@ -328,6 +330,7 @@ export const FIELDS = [
   ]],
   ['Sorties fixes (si le bot ne décide pas)', [
     ['stopLossPct', 'Stop loss (%)', 'num'],
+    ['quickProfitPct', 'Boucle de profit : tout vendre dès (+%) (0 = non)', 'num'],
     ['tp1Pct', 'Take profit 1 (%)', 'num'],
     ['tp1SellPct', 'Part vendue au TP1 (%)', 'num'],
     ['tp2Pct', 'Take profit 2 : tout vendre (%)', 'num'],

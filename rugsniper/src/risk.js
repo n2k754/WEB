@@ -176,6 +176,11 @@ export function exitDecision(pos, pair, price, s, now = Date.now()) {
   // 2. Stop loss (remonté au prix d'entrée une fois le TP1 encaissé : on ne perd plus sur ce trade)
   if (x && pos.tp1Done && pnl <= 0) return { pct: 100, reason: `stop remonté à l'entrée (${pnl.toFixed(1)}%)` };
   if (pnl <= -stopLoss) return { pct: 100, reason: `stop loss ${pnl.toFixed(1)}%` };
+  // 2 bis. Boucle de profit : dès que le trade est assez en bénéfice, tout est vendu et le bot repart chercher le suivant.
+  //        Seuil = quickProfitPct, mais au moins 1,2 × le stop du trade (on vise toujours à gagner plus qu'on ne risque).
+  const qp = Number(s.quickProfitPct) || 0;
+  const qTarget = qp > 0 ? Math.max(qp, stopLoss * 1.2) : 0;
+  if (qTarget > 0 && pnl >= qTarget) return { pct: 100, reason: `profit pris +${pnl.toFixed(1)}% (objectif +${Math.round(qTarget)}%) : tout vendu`, profit: true };
   // 3. Take profits
   if (pnl >= tp2) return { pct: 100, reason: `cible atteinte +${pnl.toFixed(1)}%` };
   if (!pos.tp1Done && pnl >= tp1) return { pct: s.tp1SellPct, reason: `TP1 +${pnl.toFixed(1)}%`, tp1: true };

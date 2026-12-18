@@ -206,6 +206,8 @@ export function mountBrain(root, ctx, actions) {
     $('#bvHead').innerHTML = engine.running
       ? `Le cerveau analyse <b>${engine.watch.size}</b> memecoins en même temps · <b style="color:${CAT.go}">${k('go')}</b> prometteurs · <b style="color:${CAT.pos}">${engine.positions.length}</b>/${engine.maxSlots()} positions${pumpStatus ? ` · pump.fun ${esc(pumpStatus)}` : ''}`
       : `Le cerveau est en pause.${engine.positions.length ? ' Les positions ouvertes restent surveillées.' : ''} Appuie sur Démarrer.`;
+    const qp = Number(settings.quickProfitPct) || 0;
+    if (engine.running) $('#bvHead').innerHTML += `<br><span class="small">🔁 Boucle : il achète jusqu’à ${engine.maxSlots()} memecoins en même temps, revend chacun ${qp > 0 ? `dès +${qp} % de profit` : 'à sa cible'} (ou au stop), puis en rachète un autre, tant que tu ne l’arrêtes pas. ${P.n ? `Trades bouclés : <b>${P.n}</b> dont <b style="color:${CAT.go}">${P.wins}</b> en profit.` : ''}</span>`;
     $('#bvLegend').innerHTML = [['pos', 'position'], ['go', 'prometteur'], ['wait', 'observation'], ['risk', 'danger'], ['no', 'écarté']]
       .map(([c, l]) => `<span><i style="background:${CAT[c]}"></i>${l} ${c === 'pos' ? engine.positions.length : k(c)}</span>`).join('');
     const tb = $('#bvToggle');

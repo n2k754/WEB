@@ -836,6 +836,7 @@ export class Engine {
       if (d.tp1) pos.tp1Done = true;
       if (d.pct >= 100 || r.soldRaw === 0n) { this.close(pos, d.reason); this.reclaimRent(pos); }
       this.onTrade({ side: 'sell', pos, reason: d.reason });
+      if (!pos.open && this.running) this.wake('scan');   // boucle : une place se libère → le bot cherche tout de suite le prochain memecoin
     } catch (e) {
       this.log(`Vente ${pos.sym} échouée : ${e.message} — nouvel essai au prochain tick`, 'err');
     } finally {

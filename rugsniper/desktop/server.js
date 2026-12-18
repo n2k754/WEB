@@ -399,6 +399,14 @@ setInterval(() => {
   for (const c of sseClients) c.write(data);
 }, 1000);
 
+// Le bot tourne en boucle tant qu'on ne l'arrête pas : une erreur imprévue (réseau, API) est notée sans tout arrêter.
+process.on('unhandledRejection', e => addLog(`Erreur imprévue (le bot continue) : ${e?.message || e}`, 'warn'));
+process.on('uncaughtException', e => {
+  console.error(e);
+  try { engine?.save?.(); } catch { /* état déjà enregistré */ }
+  process.exit(75);   // code « à relancer » : le lanceur Mac redémarre le bot tout seul, positions comprises
+});
+
 server.on('error', e => {
   if (e.code === 'EADDRINUSE') console.log(`\n  RugSniper PC tourne déjà : ouvre http://localhost:${PORT} dans ton navigateur.\n`);
   else console.error(e);

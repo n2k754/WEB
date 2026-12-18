@@ -67,8 +67,14 @@ echo "  Garde cette fenêtre ouverte : la fermer arrête le bot."
 if command -v caffeinate >/dev/null 2>&1; then
   echo "  Le Mac ne se met pas en veille tant que le bot tourne (sur batterie, rabattre l'écran l'endort quand même : branche le chargeur)."
   echo ""
-  # -i : pas de veille d'inactivité · -m : disque actif · -s : pas de veille système sur secteur
-  exec caffeinate -ims node desktop/server.js
+  # caffeinate -ims (ci-dessous) : pas de veille d’inactivité, disque actif, pas de veille système sur secteur
 fi
 echo ""
-exec node desktop/server.js
+# Boucle : si le bot plante (code 75), il redémarre tout seul et reprend ses positions. Ctrl+C ou fermer la fenêtre l'arrête.
+while :; do
+  if command -v caffeinate >/dev/null 2>&1; then caffeinate -ims node desktop/server.js; else node desktop/server.js; fi
+  code=$?
+  [ "$code" -eq 75 ] || exit "$code"
+  echo "  Le bot a rencontré une erreur : redémarrage dans 5 s…"
+  sleep 5
+done
