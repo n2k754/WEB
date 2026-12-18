@@ -1,5 +1,8 @@
-// Taille de chaque trade décidée par le bot (plus de mise fixe) : conviction, ratio gain/risque, volatilité,
-// liquidité du token et capital disponible. `tradeSol` (Réglages) est la mise de BASE ; la mise réelle varie de ~0,3× à ~2,5×.
+// Taille de chaque trade décidée par le bot, proportionnelle au CAPITAL : jamais plus de maxTradePct % (10 % par défaut).
+// Exemple : 1 SOL de capital → 0,1 SOL max par trade ; 3 SOL → 0,3 SOL max. Le capital monte, les mises montent ;
+// il baisse, elles baissent (on ne rattrape pas ses pertes en misant plus).
+// Dans ce plafond, la mise dépend de la conviction (note), du gain possible / risque et de la largeur du stop :
+// ~40 % du plafond pour un token limite, 100 % pour les meilleurs. `tradeSol` ne sert que si le capital est inconnu.
 import { roundTripCostSol, minStakeSol } from './costs.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -17,17 +20,20 @@ export function sizeTrade({ plan, m, pair, solUsd, avail, equity, s, mult: extra
   // 1. Conviction (score du token) + qualité du pari (gain possible / risque)
   const conviction = clamp((m.score - 50) / 50, 0, 1);
   const edge = plan ? clamp((plan.rr - 2) / 4, 0, 1) : 0;
-  let mult = 0.5 + 1.7 * (0.6 * conviction + 0.4 * edge); // 0,5× à 2,2×
+  const pct = Number(s.maxTradePct) || 10;
+  const maxStake = equity > 0 ? (equity * pct) / 100 : null;
+  let frac = maxStake ? 0.4 + 0.6 * (0.6 * conviction + 0.4 * edge) : 0.5 + 1.7 * (0.6 * conviction + 0.4 * edge); // part du plafond (ou × mise de base)
+  if (maxStake) why.push(`max ${pct}% du capital = ${maxStake.toFixed(3)} SOL`);
   why.push(`conviction ${m.score}`);
   if (plan) why.push(`gain/risque ${plan.rr.toFixed(1)}`);
 
   // 2. Risque constant : plus le stop est large, plus la mise est petite
-  if (plan) mult *= clamp(25 / plan.stopPct, 0.6, 1.3);
+  if (plan) frac *= clamp(20 / plan.stopPct, 0.6, maxStake ? 1 : 1.3);
 
   // 2b. Ajustement du « cerveau » : marché, série de résultats, performance de la chaîne
-  if (extra !== 1) { mult *= extra; why.push(`cerveau ×${extra.toFixed(2)}`); }
+  if (extra !== 1) { frac *= extra; why.push(`cerveau ×${extra.toFixed(2)}`); }
 
-  let size = base * mult;
+  let size = maxStake ? maxStake * frac : base * frac;
   let ceiling = Infinity; // le plus bas des plafonds de prudence : la mise ne le dépasse jamais, même pour couvrir les frais
   const cap = (limit, label) => { ceiling = Math.min(ceiling, limit); if (size > limit) { size = limit; why.push(label); } };
 
@@ -36,8 +42,7 @@ export function sizeTrade({ plan, m, pair, solUsd, avail, equity, s, mult: extra
   if (solUsd > 0 && refUsd > 0) cap((refUsd * 0.015) / solUsd, 'plafonné par la liquidité');
 
   // 4. Plafond de capital : un seul trade ne dépasse jamais X % du capital total
-  const pct = Number(s.maxTradePct) || 25;
-  if (equity > 0) cap((equity * pct) / 100, `max ${pct}% du capital`);
+  if (maxStake) cap(maxStake, `plafond ${pct}% du capital atteint`);
 
   // 4b. Budget de risque (inspiré du skill « trader-budget ») : si le stop saute, la perte ne dépasse pas X % du capital
   const riskPct = Number(s.maxLossTradePct) || 0;

@@ -68,3 +68,18 @@ test('rentabilité : une petite mise est relevée au minimum rentable, jamais au
   assert.equal(thin.sol, 0);
   assert.match(thin.reason, /trop petite/);
 });
+
+test('mises proportionnelles au capital : 1 SOL → 0,1 SOL max par trade, plus pour les meilleurs tokens', () => {
+  const big = { liquidity: { usd: 1e6 } };
+  const best = sizeTrade({ ...base, pair: big, equity: 1, avail: 1, m: { score: 95, mcap: 500_000 }, plan: { rr: 7, stopPct: 15 } });
+  const weak = sizeTrade({ ...base, pair: big, equity: 1, avail: 1, m: { score: 58, mcap: 500_000 }, plan: { rr: 2.2, stopPct: 25 } });
+  assert.ok(best.sol <= 0.1 && best.sol >= 0.09, `meilleur ${best.sol}`);
+  assert.ok(weak.sol >= 0.03 && weak.sol < 0.06, `limite ${weak.sol}`);
+  assert.ok(best.why.some(w => /max 10% du capital = 0\.100 SOL/.test(w)));
+  // le capital double : les mises doublent ; il fond : elles baissent
+  const x3 = sizeTrade({ ...base, pair: big, equity: 3, avail: 3, m: { score: 95, mcap: 500_000 }, plan: { rr: 7, stopPct: 15 } });
+  assert.ok(Math.abs(x3.sol - best.sol * 3) < 0.003, `${x3.sol} vs ${best.sol}`);
+  // jamais au-delà de 10 %, même pour couvrir les frais : capital trop petit → pas d'achat
+  const tiny = sizeTrade({ ...base, pair: big, equity: 0.05, avail: 0.03, m: { score: 95, mcap: 500_000 }, plan: { rr: 7, stopPct: 15 } });
+  assert.equal(tiny.sol, 0);
+});

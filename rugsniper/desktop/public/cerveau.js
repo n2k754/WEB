@@ -682,7 +682,8 @@ function renderPerf(m) {
       <div><small>20 derniers trades</small><b>${P.last20 ? `${P.last20.winRate} % · ${sgn(P.last20.net, 3)}` : '—'}</b></div>
     </div>` : ''}
     <div class="verdict" style="color:${col}"><span style="color:var(--text)">${esc(v.text)}</span></div>
-    ${S.capital?.roundTrip ? `<p class="muted" style="font-size:12.5px;margin:0 0 6px">Frais fixes d’un aller-retour : <b>${fmt(S.capital.roundTrip, 4)} SOL</b> (${fmt(S.capital.roundTrip / (Number(S.settings.tradeSol) || 0.05) * 100, 1)} % d’une mise de ${fmt(Number(S.settings.tradeSol) || 0.05, 2)} SOL)${S.settings.closeAccounts !== false ? ', dépôt du compte récupéré après chaque vente' : ''}. S’y ajoutent les commissions de pump.fun et le slippage.</p>` : ''}
+    ${S.capital?.maxStake > 0 ? `<p style="font-size:13px;margin:0 0 6px">Mise max par trade : <b>${fmt(S.capital.maxStake, 3)} SOL</b> (${S.settings.maxTradePct ?? 10} % du capital). Le bot mise 40 à 100 % de ce plafond selon la qualité du token.</p>` : ''}
+    ${S.capital?.roundTrip ? `<p class="muted" style="font-size:12.5px;margin:0 0 6px">Frais fixes d’un aller-retour : <b>${fmt(S.capital.roundTrip, 4)} SOL</b> ${S.capital.maxStake > 0 ? `(${fmt(S.capital.roundTrip / (S.capital.maxStake * 0.6) * 100, 1)} % d’une mise typique de ${fmt(S.capital.maxStake * 0.6, 3)} SOL)` : ''}${S.settings.closeAccounts !== false ? ', dépôt du compte récupéré après chaque vente' : ''}. S’y ajoutent les commissions de pump.fun et le slippage.</p>` : ''}
     <p class="muted" style="font-size:12.5px;margin:0">Ce qui compte, c’est le <b>résultat net</b>, pas le % de trades gagnants. Aucune stratégie ne gagne à tous les coups.</p>${cmp}`;
 }
 

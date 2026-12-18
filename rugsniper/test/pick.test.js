@@ -23,7 +23,7 @@ test('nombre de positions selon le capital : 25 $ ≈ 0,43 SOL → quelques posi
   const s = { ...DEFAULTS, riskLimits: true };
   const small = capitalSlots(0.43, s);
   assert.ok(small >= 2 && small <= 5, `0,43 SOL → ${small}`);
-  assert.equal(capitalSlots(0.06, s), 1);
+  assert.equal(capitalSlots(0.025, s), 1);
   assert.equal(capitalSlots(50, s), s.maxPositions);
   assert.equal(capitalSlots(0.43, { ...s, autoSlots: false }), s.maxPositions);
 });
@@ -63,7 +63,8 @@ test('garde-fous désactivés : tout le capital est utilisable, mais jamais plus
   const s = { ...DEFAULTS, riskLimits: false, tradeSol: 0.05, reserveSol: 0.03 };
   assert.equal(DEFAULTS.maxPositions, 5);
   assert.equal(capitalSlots(50, s), 5);
-  assert.equal(capitalSlots(0.2, s), 3);                          // 0,17 SOL investissable à 100 % : 3 mises (70 % : 2)
-  assert.equal(capitalSlots(0.2, { ...s, riskLimits: true }), 2);
-  assert.equal(capitalSlots(0.06, s), 1);
+  // mises proportionnelles au capital (10 % max, ~6 % en moyenne, 0,01 SOL minimum) : 0,2 SOL → 5 petites positions
+  assert.equal(capitalSlots(0.2, s), 5);
+  assert.equal(capitalSlots(0.06, s), 3);                          // 0,03 SOL investissable : 3 mises de 0,01 SOL
+  assert.equal(capitalSlots(0.025, s), 1);
 });

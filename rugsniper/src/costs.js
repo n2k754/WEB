@@ -53,6 +53,6 @@ export function capitalSlots(equity, s) {
   if (!(equity > 0)) return fallback;
   if (s.autoSlots === false) return fallback;
   const investable = Math.max(0, equity - (Number(s.reserveSol) || 0)) * (free ? 100 : Number(s.maxExposurePct) || 70) / 100;
-  const stake = Math.max(minStakeSol(s), Number(s.tradeSol) || 0.05);
+  const stake = Math.max(minStakeSol(s), 0.01, (equity * (Number(s.maxTradePct) || 10) / 100) * 0.6);   // mise typique : ~60 % du plafond par trade
   return Math.max(1, Math.min(fallback, Math.floor(investable / stake)));   // maxPositions : toujours respecté
 }

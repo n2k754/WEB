@@ -475,7 +475,7 @@ async function setMode(mode) {
     const liveSol = addr ? await new Rpc(settings.rpcUrl).solBalance(addr).catch(() => null) : null;
     const g = goLiveCheck({ trades: engine.state.trades.filter(x => x.mode === 'paper'), s: settings, liveSol });
     const ok = await confirmDlg(g.ready ? 'Passer en trading RÉEL ?' : `⚠ Contrôle avant le réel : ${g.passed}/${g.total}`,
-      `${goLiveHtml(g)}${g.ready ? '' : '<b>La simulation ne prouve pas encore que la stratégie gagne.</b> Continue en simulation, ou confirme seulement si tu acceptes de perdre cette somme.<br><br>'}Le bot achètera automatiquement ${settings.tradeSol} SOL par trade depuis ${settings.signer === 'phantom' ? 'ton Phantom' : 'le wallet du bot'} (${settings.riskLimits === false ? 'garde-fous désactivés : trades illimités, aucune limite de pertes' : `max ${settings.maxPositions} positions, coupe-circuit à -${settings.dailyLossLimitSol} SOL/jour`}). Les memecoins sont extrêmement risqués.`);
+      `${goLiveHtml(g)}${g.ready ? '' : '<b>La simulation ne prouve pas encore que la stratégie gagne.</b> Continue en simulation, ou confirme seulement si tu acceptes de perdre cette somme.<br><br>'}Le bot misera jusqu’à ${settings.maxTradePct ?? 10} % du capital par trade (40 à 100 % de ce plafond selon la qualité du token) depuis ${settings.signer === 'phantom' ? 'ton Phantom' : 'le wallet du bot'} (${settings.riskLimits === false ? 'garde-fous désactivés : trades illimités, aucune limite de pertes' : `max ${settings.maxPositions} positions, coupe-circuit à -${settings.dailyLossLimitSol} SOL/jour`}). Les memecoins sont extrêmement risqués.`);
     if (!ok) return;
   }
   settings.mode = mode; saveSettings(settings);

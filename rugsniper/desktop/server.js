@@ -222,7 +222,7 @@ function snapshot() {
     stocks: stocks.snapshot(),
     ds: ds.snapshot(),
     btc: settings.btcMarkets === false ? null : { status: btc.status, data: btc.data && { ...btc.data, markets: btc.data.markets.slice(0, 40) }, history: btc.history.slice(-120) },
-    capital: { slots: engine.maxSlots(), minStake: minStakeSol(settings), roundTrip: roundTripCostSol(settings), maxFeePct: settings.maxFeePct },
+    capital: { slots: engine.maxSlots(), minStake: minStakeSol(settings), roundTrip: roundTripCostSol(settings), maxFeePct: settings.maxFeePct, maxStake: (engine.equityNow() ?? 0) * (Number(settings.maxTradePct) || 10) / 100 },
     tracker: tracker(),
     wallet: { exists: !!w, pubkey: w?.pubkey || null, unlocked: !!keypair, remembered: existsSync(KEEP) },
     market: { id: settings.market, on: marketOn() },

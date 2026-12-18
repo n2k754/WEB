@@ -18,7 +18,7 @@ export const chainLabel = id => CHAINS.find(c => c.id === id)?.label || id;
 
 export const DEFAULTS = {
   // --- Mode ---
-  settingsVersion: 13,
+  settingsVersion: 14,
   autoStart: true,            // le bot démarre tout seul à l'ouverture de l'app
   mode: 'paper',              // 'paper' = simulation, 'live' = vrais SOL
   signer: 'bot',              // 'bot' = wallet du bot (100 % auto), 'phantom' = ton Phantom (tu valides chaque trade)
@@ -42,9 +42,9 @@ export const DEFAULTS = {
   pollSec: 1,                 // suivi des positions ouvertes (prix en quasi temps réel)
 
   // --- Taille / risque ---
-  tradeSol: 0.05,             // mise de BASE : le bot l'ajuste à chaque token (conviction, risque, liquidité)
+  tradeSol: 0.05,             // mise utilisée seulement si le capital est inconnu ou si le bot ne décide pas de la mise
   sizeAuto: true,             // le bot décide de la mise de chaque trade
-  maxTradePct: 25,            // un trade ne dépasse jamais X % du capital
+  maxTradePct: 10,            // mise max par trade = 10 % du capital (1 SOL → 0,1 SOL) ; le bot mise 40 à 100 % de ce plafond selon la qualité du token
   maxPositions: 5,            // positions ouvertes en même temps (toujours respecté, même garde-fous désactivés)
   reserveSol: 0.02,           // jamais dépensé (frais réseau, dépôts des comptes de tokens ouverts)
   dailyLossLimitSol: 0.3,     // coupe-circuit : stop si perte du jour >= ce montant
@@ -179,7 +179,8 @@ const MIGRATIONS = {
   10: { maxPositions: [8, 5] },
   11: { maxTradesPerDay: [40, 0], stocksMaxTrades: [3, 0] }, // plus de nombre max de trades par jour
   12: { reserveSol: [0.03, 0.02] }, // petit capital : moins de SOL immobilisé (le dépôt des comptes est récupéré)
-  13: { ageMinMin: [0, 3] },        // plus de sniping : au moins 3 min d'historique avant d'acheter
+  13: { ageMinMin: [0, 3] },
+  14: { maxTradePct: [25, 10] },     // mises proportionnelles au capital : 10 % max par trade        // plus de sniping : au moins 3 min d'historique avant d'acheter
   9: { chain_base: [true, false], chain_bsc: [true, false], chain_ethereum: [true, false], chain_arbitrum: [true, false],
     chain_polygon: [true, false], chain_avalanche: [true, false], chain_optimism: [true, false], stocksOn: [true, false] },
 };
@@ -220,8 +221,8 @@ export const FIELDS = [
   ['Taille & risque', [
     ['paperStartSol', 'Capital simulation (SOL)', 'num'],
     ['sizeAuto', 'Le bot décide de la mise de chaque trade', 'bool'],
-    ['tradeSol', 'Mise de base par trade (SOL)', 'num'],
-    ['maxTradePct', 'Mise max par trade (% du capital)', 'num'],
+    ['tradeSol', 'Mise si le capital est inconnu (SOL)', 'num'],
+    ['maxTradePct', 'Mise max par trade (% du capital, ex. 10 % de 1 SOL = 0,1 SOL)', 'num'],
     ['maxPositions', 'Positions simultanées max', 'num'],
     ['autoSlots', 'Nombre de positions adapté au capital', 'bool'],
     ['maxFeePct', 'Frais max par trade (% de la mise)', 'num'],

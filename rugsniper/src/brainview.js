@@ -221,7 +221,9 @@ export function mountBrain(root, ctx, actions) {
       $('#bvEq').innerHTML = `<polyline points="${pts}" fill="none" stroke="${up ? CAT.go : CAT.risk}" stroke-width="1.6"/>`;
     }
     // positions
-    $('#bvPos').innerHTML = `<div class="bv-lbl">POSITIONS OUVERTES ${engine.positions.length}/${engine.maxSlots()}</div>` + (engine.positions.map(p => `
+    const eqNow = engine.equityNow?.() ?? tot, pctMax = Number(settings.maxTradePct) || 10;
+    $('#bvPos').innerHTML = `<div class="bv-lbl">POSITIONS OUVERTES ${engine.positions.length}/${engine.maxSlots()}</div>`
+      + (eqNow > 0 ? `<p class="small muted" style="margin:0 0 6px">Mise max par trade : <b style="color:#fff">${(eqNow * pctMax / 100).toFixed(3)} SOL</b> (${pctMax} % du capital). Le bot mise 40 à 100 % de ce plafond selon la qualité du token.</p>` : '') + (engine.positions.map(p => `
       <div class="bv-row" data-bvpos="${esc(p.mint)}"><b>${esc(p.sym)}</b><span class="muted small">${p.solIn.toFixed(3)} SOL${p.plan ? ` · vise +${p.plan.tp2Pct} %` : ''}</span>
       <b class="${(p.pnlPct || 0) >= 0 ? 'pos' : 'neg'}">${sgn(p.pnlPct || 0)} %</b></div>`).join('') || '<p class="small muted">Aucune position. Le bot achète seulement quand le gain possible vaut le risque et les frais.</p>');
     root.querySelectorAll('[data-bvpos]').forEach(el => el.onclick = () => { const n = nodes.get(el.dataset.bvpos); if (n) detail(n); });

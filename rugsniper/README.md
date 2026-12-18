@@ -245,10 +245,21 @@ Tes valeurs ne sont jamais écrasées : décoche le mode et elles reviennent.
   - **Priority fee proportionnée** : via pump.fun, elle est payée en entier à chaque ordre. Elle vaut maintenant 1,5 % de la mise (0,00075 SOL pour 0,05 SOL), au lieu de 0,002 SOL fixes. Les sorties urgentes (rug, créateur qui vend) gardent le maximum pour passer en priorité. Réglages : `priorityPctOfStake`, `priorityMinLamports`, `priorityMaxLamports`.
   - Résultat pour une mise de 0,05 SOL : les frais fixes d'un aller-retour passent d'environ 0,006 SOL (12 %) à 0,0015 SOL (3 %). Les commissions de pump.fun et le slippage s'y ajoutent toujours.
   - La réserve passe de 0,03 à 0,02 SOL : moins de capital immobilisé.
-- **Mise selon le capital** : le bot ne mise jamais un montant sur lequel les frais fixes dépasseraient `maxFeePct` (8 %) :
-  - mise trop petite → remontée au minimum rentable (environ 0,05 SOL par défaut), dans la limite des plafonds de prudence (liquidité, 25 % du capital, budget de risque) ;
-  - pas possible → pas d’achat, et le journal explique pourquoi.
-- **Nombre de positions selon le capital** : par exemple 25 $ (≈ 0,43 SOL) → environ 5 places ; 1 SOL → 8. L’app affiche « N places pour ce capital (mise min. rentable …) ».
+- **Mise proportionnelle au capital** : jamais plus de **10 % du capital par trade** (`maxTradePct`), par exemple 1 SOL de capital → 0,1 SOL maximum. Dans ce plafond, le bot mise de 40 % (token limite) à 100 % (meilleurs tokens) selon la note, le gain possible / risque et la largeur du stop. Exemples :
+
+  | Capital | Meilleur token | Token moyen | Token limite |
+  |---|---|---|---|
+  | 0,4 SOL | 0,038 SOL | 0,027 SOL | 0,016 SOL |
+  | 1 SOL | 0,096 SOL | 0,069 SOL | 0,04 SOL |
+  | 5 SOL | 0,48 SOL | 0,35 SOL | 0,2 SOL |
+
+  Le capital monte, les mises montent (intérêts composés). Il baisse, elles baissent : le bot ne mise jamais plus pour « se refaire ». S'ajoutent les plafonds de prudence :
+  - 1,5 % de la liquidité du token ;
+  - perte au stop ≤ 4 % du capital ;
+  - solde disponible.
+
+  Les frais fixes ne doivent pas dépasser 8 % de la mise (`maxFeePct`) et la mise minimale est 0,01 SOL. En dessous d'environ 0,1 SOL de capital, aucune mise n'est possible sans dépasser 10 % : le bot n'achète pas, et le journal dit pourquoi.
+- **Nombre de positions selon le capital** : 5 au maximum (`maxPositions`). L'app affiche la mise max par trade et le nombre de places pour ce capital.
 - **Baisser les frais** : diminue « Priority fee max » dans Réglages. La mise minimale rentable baisse aussi, ce qui aide pour un petit capital.
 - La **simulation** paie maintenant les mêmes frais qu’en réel, dépôt du compte de token compris. Ses résultats sont donc honnêtes pour un petit capital.
 
