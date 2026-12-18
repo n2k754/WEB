@@ -15,7 +15,7 @@ L’idée : acheter les memecoins qui ont une vraie chance de monter (flux achet
 
 1. Ouvre le lien dans **Safari** (iPhone) ou **Chrome** (Android) — pas dans TikTok/Instagram :
    - tout de suite : **https://raw.githack.com/n2k754/web/claude/adoring-wright-3zpgtz/docs/index.html**
-   - ou, après activation de GitHub Pages (Settings → Pages → branche `claude/adoring-wright-3zpgtz`, dossier `/docs`) : **https://n2k754.github.io/web/**
+   - ou, après activation de GitHub Pages (Settings → Pages → Source « Deploy from a branch » → branche `claude/adoring-wright-3zpgtz`, dossier `/docs` → Save, puis 1 à 2 min d’attente) : **https://n2k754.github.io/WEB/**
 2. Android : bouton **📲 Installer** dans l’app, ou menu ⋮ → *Installer l’application*.
    iPhone : bouton Partager → *Sur l’écran d’accueil*.
 3. L’icône RugSniper apparaît sur ton écran d’accueil.
