@@ -20,6 +20,21 @@ L’idée : acheter les memecoins qui ont une vraie chance de monter (flux achet
    iPhone : bouton Partager → *Sur l’écran d’accueil*.
 3. L’icône RugSniper apparaît sur ton écran d’accueil.
 
+## 🧠 Écran « Cerveau » (mobile)
+
+C'est l'onglet d'ouverture de l'app. Chaque memecoin analysé est un neurone, et le bot les juge tous en même temps :
+- 🩷 rose : position ouverte ;
+- 🟢 vert : prometteur ;
+- 🟠 orange : en observation ;
+- 🔴 rouge : danger ;
+- ⚫ gris : écarté.
+
+Touche un neurone pour voir pourquoi le bot l'achète ou non, avec des liens vers pump.fun, Padre et DexScreener. Sur une position, tu peux aussi la vendre.
+
+L'écran montre aussi le solde, le résultat net frais compris, la courbe du capital, les positions, les raisons pour lesquelles il n'achète pas, la carte « Est-ce que ça marche ? » et le journal en direct.
+
+Le bot n'achète que si le gain possible vaut le risque et les frais. Il revend selon son plan : prise de profit, stop remonté au prix d'entrée, cible, suiveur, élan qui retombe, sorties anti-rug. Sur téléphone, il ne tourne que **tant que l'app est ouverte** : l'écran reste allumé, mais si l'app passe en arrière-plan, le bot est en pause.
+
 ## Bot 100 % automatique
 
 - **Démarrage automatique** à l’ouverture de l’app (Réglages → Automatisation).

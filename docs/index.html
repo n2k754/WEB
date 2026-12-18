@@ -23,8 +23,11 @@
   </header>
 
   <main>
+    <!-- CERVEAU : chaque memecoin analysé est un neurone -->
+    <section id="tab-brain" class="tab active"></section>
+
     <!-- BOT -->
-    <section id="tab-bot" class="tab active">
+    <section id="tab-bot" class="tab">
       <div class="card" id="installCard" hidden>
         <b>📲 Installer RugSniper</b>
         <p class="small" id="installText">Ajoute RugSniper à l’écran d’accueil pour l’ouvrir comme une app.</p>
@@ -111,7 +114,8 @@
   </main>
 
   <nav>
-    <button data-tab="bot" class="active">🎯<span>Bot</span></button>
+    <button data-tab="brain" class="active">🧠<span>Cerveau</span></button>
+    <button data-tab="bot">🎯<span>Bot</span></button>
     <button data-tab="market">📈<span>Marché</span></button>
     <button data-tab="journal">📒<span>Journal</span></button>
     <button data-tab="wallet">👛<span>Wallet</span></button>
@@ -120,6 +124,6 @@
 
   <dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
   <div id="toast"></div>
-  <script src="app.js?v=202612180839"></script>
+  <script src="app.js?v=202612180847"></script>
 </body>
 </html>

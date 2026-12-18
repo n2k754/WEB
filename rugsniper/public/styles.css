@@ -266,3 +266,26 @@ main { overflow-x: clip; }
 
 /* contrôle avant le réel */
 .golive { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font-size: 13px; text-align: left; }
+
+/* ---- Vue cerveau (néon) ---- */
+#tab-brain { --pk: #ff3ea5; }
+.bv-top { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.bv-card { background: #0b0714; border: 1px solid #2a1630; border-radius: 12px; padding: 11px 12px; margin-bottom: 8px; }
+.bv-acc { border-color: var(--pk); box-shadow: 0 0 14px rgba(255,62,165,.25) inset; }
+.bv-lbl { font: 700 10.5px/1.3 ui-monospace, Menlo, monospace; letter-spacing: .06em; color: #b58cc4; margin-bottom: 4px; display: flex; gap: 6px; align-items: center; }
+.bv-big { font: 800 22px/1.15 ui-monospace, Menlo, monospace; }
+.bv-sub { font-size: 11px; color: #a3a7c2; margin-top: 2px; }
+.bv-pill { font-size: 9.5px; padding: 1px 6px; border-radius: 99px; background: #2a1630; color: #a3a7c2; }
+.bv-pill.on { background: rgba(43,245,160,.15); color: #2bf5a0; } .bv-pill.real { background: var(--pk); color: #fff; }
+.bv-head { font-size: 13px; margin: 4px 2px 8px; line-height: 1.45; }
+.bv-canvas { position: relative; background: radial-gradient(ellipse at center, #1a0a22 0%, #07040d 75%); border: 1px solid #2a1630; border-radius: 14px; overflow: hidden; }
+#bvCanvas { display: block; width: 100%; height: 58vh; min-height: 300px; max-height: 520px; touch-action: manipulation; }
+.bv-legend { position: absolute; left: 8px; bottom: 6px; display: flex; flex-wrap: wrap; gap: 8px; font: 10px ui-monospace, Menlo, monospace; color: #c9b8d6; pointer-events: none; }
+.bv-legend i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 3px; }
+#bvEq { width: 100%; height: 70px; display: block; }
+.bv-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid #2a1630; }
+.bv-row:first-of-type { border-top: 0; }
+.bv-why { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.45; }
+.bv-why .ok { color: #2bf5a0; } .bv-why .ko { color: #ff8a96; }
+.bv-log { font: 11px/1.45 ui-monospace, Menlo, monospace; max-height: 190px; overflow: auto; }
+.bv-log .ok { color: #2bf5a0; } .bv-log .err { color: #ff4d5e; } .bv-log .warn { color: #ffb547; }

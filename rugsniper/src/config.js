@@ -82,6 +82,7 @@ export const DEFAULTS = {
   bestPickTop: 50,            // « top X % » exigé quand toutes les places sont libres (plus exigeant quand elles se remplissent)
   autoSlots: true,            // nombre de positions adapté au capital : chaque mise doit rester rentable malgré les frais
   maxFeePct: 8,               // frais max acceptés par trade (transactions + dépôt du compte de token), en % de la mise
+  radarMax: 150,              // memecoins affichés dans le cerveau (les derniers analysés)
   watchMax: 500,              // tokens suivis en même temps
   scanBatch: 210,             // tokens ré-analysés à chaque cycle (7 requêtes DexScreener)
   pumpLive: true,             // flux pump.fun en direct : chaque nouveau token est capté à la seconde

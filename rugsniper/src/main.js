@@ -14,6 +14,7 @@ import { PumpFeed } from './pumpfeed.js';
 import { BtcWatch } from './btcmarkets.js';
 import { minStakeSol } from './costs.js';
 import { goLiveCheck } from './golive.js';
+import { mountBrain } from './brainview.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -139,6 +140,7 @@ function render() {
   $('#status').textContent += ` · v${__APP_VERSION__}`;
 
   renderStrip($('#strip'), logs, logFilter);
+  if (brainOn()) brain.render();
   renderRadar();
   renderJournal();
   renderLive();
@@ -520,10 +522,27 @@ function toast(msg) {
   clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 3200);
 }
 
+// Vue cerveau (onglet par défaut) : tous les memecoins analysés en même temps, sous forme de neurones.
+const brain = mountBrain($('#tab-brain'), () => ({
+  engine, settings, logs,
+  pumpStatus: settings.pumpLive !== false && pump.status.state !== 'off' ? (pump.status.state === 'connecté' ? `${pump.status.perMin} nouveaux/min` : pump.status.state) : '',
+}), {
+  toggle: () => toggleBot(),
+  open: (title, html) => alertDlg(title, html),
+  sell: async id => {
+    const p = engine.positions.find(x => x.id === id);
+    if (!p || !(await confirmDlg(`Vendre ${p.sym} ?`, 'Vendre toute la position maintenant, au prix du marché.'))) return;
+    engine.exit(p, { pct: 100, reason: 'vente manuelle', urgent: true }, p.lastPrice).catch(e => toast(e.message)).finally(render);
+  },
+});
+const brainOn = () => $('#tab-brain').classList.contains('active');
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && brainOn()) brain.show(); });
+
 function switchTab(name) {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + name));
   if (name === 'market') market.show(); else market.hide();
+  if (name === 'brain') brain.show(); else brain.hide();
   if (name === 'wallet') renderWallet();
   if (name === 'settings') renderSettings();
   window.scrollTo(0, 0);
@@ -608,6 +627,7 @@ const market = initMarket({
     addLog({ t: Date.now(), svc: 'bot', level: 'warn', msg: 'Mode réel suspendu : wallet verrouillé. Déverrouille-le (onglet Wallet) pour reprendre.' });
   }
   buildEngine();
+  brain.show();
   renderLog();
   installHelp();
   startConnect();
@@ -648,4 +668,4 @@ async function checkUpdate() {
   } catch { /* hors ligne */ }
 }
 if (location.search.includes('u=')) history.replaceState(null, '', location.pathname); // nettoie l'URL après mise à jour
-setInterval(() => engine && renderLive(), 1000);
+setInterval(() => { if (!engine) return; renderLive(); if (brainOn()) brain.render(); }, 1000);
